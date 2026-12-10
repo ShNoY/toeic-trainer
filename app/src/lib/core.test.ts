@@ -1,0 +1,125 @@
+import 'fake-indexeddb/auto'
+import { zipSync, strToU8 } from 'fflate'
+import { beforeEach, describe, expect, it } from 'vitest'
+import { scriptTurns } from '../components/ItemExtras'
+import { splitOnSilence } from './audio'
+import { exportProgress, importProgress } from './backup'
+import { _resetDb, allItems, allQState, db, getMedia } from './db'
+import { importPack } from './importPack'
+import { INTERVALS, isDue, isNew, nextState, recordAnswer } from './srs'
+import type { Item, Pack } from './types'
+
+const DAY = 86_400_000
+
+const item = (id: string, nos: number[]): Item => ({
+  id, book: 'b', section: 'listening', test: 1, part: 3, title: id, first: nos[0],
+  audio: ['a.mp3'], prep: 12, images: [], script: 'W: Hi. M: Hello.', translation: [], vocab: [],
+  questions: nos.map(no => ({ no, stem: `q${no}`, stemJa: '', answer: 'B', rate: null, explanation: '',
+    choices: (['A', 'B', 'C', 'D'] as const).map(label => ({ label, text: label, ja: '' })) })),
+})
+
+function packZip(items: Item[]) {
+  const pack: Pack = { format: 'toeic-pack/1', exportedAt: 'x',
+    books: [{ id: 'b', title: 'B', section: 'listening', tests: [{ test: 1, parts: [3] }] }], items }
+  return zipSync({ 'pack.json': strToU8(JSON.stringify(pack)), media: { 'a.mp3': new Uint8Array([1, 2, 3]) } },
+    { level: 0 })
+}
+
+async function freshDb() {
+  await _resetDb()
+  await new Promise<void>((res, rej) => {
+    const r = indexedDB.deleteDatabase('toeic-trainer')
+    r.onsuccess = () => res(); r.onerror = () => rej(r.error)
+  })
+}
+
+describe('review scheduling', () => {
+  it('keeps a first-time correct answer out of review', () => {
+    const s = nextState(undefined, 'i', 1, true, 0)
+    expect(s.due).toBeNull()
+    expect(s.seen).toBe(1)
+  })
+  it('puts a miss into review tomorrow and spaces it out on success', () => {
+    let s = nextState(undefined, 'i', 1, false, 0)
+    expect(s.due).toBe(INTERVALS[0] * DAY)
+    s = nextState(s, 'i', 1, true, DAY)
+    expect(s.due).toBe(DAY + INTERVALS[1] * DAY)
+    s = nextState(s, 'i', 1, true, 2 * DAY)
+    s = nextState(s, 'i', 1, true, 3 * DAY)
+    expect(s.due).toBe(3 * DAY + INTERVALS[3] * DAY)
+    s = nextState(s, 'i', 1, true, 4 * DAY)
+    expect(s.due).toBeNull() // mastered
+  })
+  it('a miss during review starts the spacing over', () => {
+    let s = nextState(undefined, 'i', 1, false, 0)
+    s = nextState(s, 'i', 1, true, DAY)
+    s = nextState(s, 'i', 1, false, 2 * DAY)
+    expect(s.streak).toBe(0)
+    expect(s.due).toBe(3 * DAY)
+  })
+})
+
+describe('silence segmentation', () => {
+  it('splits on gaps and finds where the talk ends', () => {
+    // 20 ms frames: speech 0–12 s with short pauses, a 2 s gap, then a question
+    const rms: number[] = []
+    const add = (secs: number, v: number) => { for (let i = 0; i < secs / 0.02; i++) rms.push(v) }
+    add(4, 0.5); add(0.5, 0); add(4, 0.5); add(0.5, 0); add(4, 0.5); add(2.2, 0); add(3, 0.5); add(1, 0)
+    const s = splitOnSilence(rms, 0.02, 0.05, 0.32, 1.8, rms.length * 0.02)
+    expect(s.segments.length).toBe(4)
+    expect(s.talkEnd).toBeGreaterThan(12.9)
+    expect(s.talkEnd).toBeLessThan(13.3)
+  })
+})
+
+describe('script turns', () => {
+  it('splits on speaker labels', () => {
+    const t = scriptTurns("W1: Hello, you've reached us. M: Hi. W2: Sure.")
+    expect(t.map(x => x.spk)).toEqual(['W1', 'M', 'W2'])
+    expect(t[0].text).toBe("Hello, you've reached us.")
+  })
+})
+
+describe('pack import and progress', () => {
+  beforeEach(freshDb)
+
+  it('streams a pack in and keeps history when a newer pack is imported', async () => {
+    const z = packZip([item('b/T1/P3/Q32-34', [32, 33, 34])])
+    const r = await importPack(new Blob([z as BlobPart]).stream(), z.length)
+    expect(r).toMatchObject({ books: 1, items: 1, questions: 3, media: 1 })
+    expect((await getMedia('a.mp3'))?.size).toBe(3)
+
+    const [it0] = await allItems()
+    await recordAnswer(it0, 32, 'A', 'practice', 's1')
+    let qs = await allQState()
+    expect(isNew(it0, qs)).toBe(false)
+    expect(isDue(it0, qs, Date.now() + DAY)).toBe(true)
+
+    // a corrected export replaces the item, not the learner's state
+    const fixed = item('b/T1/P3/Q32-34', [32, 33, 34]); fixed.title = 'fixed'
+    const z2 = packZip([fixed])
+    await importPack(new Blob([z2 as BlobPart]).stream(), z2.length)
+    expect((await allItems())[0].title).toBe('fixed')
+    qs = await allQState()
+    expect(qs.get('b/T1/P3/Q32-34#32')?.wrong).toBe(1)
+  })
+
+  it('rejects a zip without a pack', async () => {
+    const z = zipSync({ 'x.txt': strToU8('hi') })
+    await expect(importPack(new Blob([z as BlobPart]).stream(), z.length)).rejects.toThrow()
+  })
+
+  it('merges a progress backup without duplicating it', async () => {
+    const z = packZip([item('b/T1/P3/Q32-34', [32, 33, 34])])
+    await importPack(new Blob([z as BlobPart]).stream(), z.length)
+    const [it0] = await allItems()
+    await recordAnswer(it0, 33, 'C', 'practice', 's1')
+    const b = await exportProgress()
+    await freshDb()
+    await importProgress(b)
+    await importProgress(b)
+    const d = await db()
+    expect((await d.getAll('attempts')).length).toBe(1)
+    expect((await allQState()).get('b/T1/P3/Q32-34#33')?.wrong).toBe(1)
+  })
+})

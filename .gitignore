@@ -1,0 +1,9 @@
+node_modules/
+dist/
+dev-dist/
+*.zip
+*.local
+.DS_Store
+# the pack and any book media must never be committed: the app is shipped without content
+pack/
+media/
