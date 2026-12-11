@@ -1,7 +1,8 @@
 // The learning history lives in each device's IndexedDB. A backup file moves it
 // between devices (PC ↔ phone) without any server: answers, review state,
 // stars, memos and session results — not the pack, which is imported separately.
-import { db } from './db'
+import { db, setMeta } from './db'
+import { loadStudyTime, mergeStudyTime, type StudyTime } from './studyTime'
 import type { Attempt, ItemNote, QState, SessionRecord } from './types'
 
 export interface Backup {
@@ -11,6 +12,8 @@ export interface Backup {
   qstate: QState[]
   notes: ItemNote[]
   sessions: SessionRecord[]
+  /** added later; older backups lack it */
+  studyTime?: StudyTime
 }
 
 export async function exportProgress(): Promise<Backup> {
@@ -22,6 +25,7 @@ export async function exportProgress(): Promise<Backup> {
     qstate: await d.getAll('qstate'),
     notes: await d.getAll('notes'),
     sessions: await d.getAll('sessions'),
+    studyTime: await loadStudyTime(),
   }
 }
 
@@ -57,5 +61,6 @@ export async function importProgress(b: Backup) {
   const ss = tx.objectStore('sessions')
   for (const s of b.sessions) if (!(await ss.get(s.id))) await ss.put(s)
   await tx.done
+  if (b.studyTime) await setMeta('studyTime', mergeStudyTime(await loadStudyTime(), b.studyTime))
   return { attempts: added }
 }

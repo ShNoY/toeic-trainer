@@ -1,3 +1,4 @@
+import { Icon } from './Icons'
 import type { Item, Label, Question } from '../lib/types'
 
 interface Props {
@@ -32,8 +33,10 @@ export function QuestionBlock({ item, q, choice, onPick, reveal, explain = true 
       )}
       {reveal && (
         <div className={`verdict ${correct ? 'ok' : 'ng'}`}>
-          {choice == null ? '未回答' : correct ? '正解' : '不正解'}　正解 {q.answer}
-          {q.rate && <span className="chip" style={{ marginLeft: 8 }}>正答率 {q.rate}</span>}
+          <span className="badge"><Icon name={correct ? 'check' : 'x'} size={16} stroke={2.6} />
+            {choice == null ? '未回答' : correct ? '正解' : '不正解'}</span>
+          <span className="ans">正解 {q.answer}</span>
+          {q.rate && <span className="chip right">正答率 {q.rate}</span>}
         </div>
       )}
       <div className={`opts ${lettersOnly ? `letters ${q.choices.length === 3 ? 'three' : ''}` : ''}`}>
@@ -44,7 +47,7 @@ export function QuestionBlock({ item, q, choice, onPick, reveal, explain = true 
           return (
             <button key={c.label} className={`opt ${cls}`} disabled={reveal || !onPick}
                     onClick={() => onPick?.(c.label)}>
-              <span className="lt">{lettersOnly ? c.label : `(${c.label})`}</span>
+              <span className="lt">{c.label}</span>
               {!lettersOnly && (
                 <span>
                   {c.text}

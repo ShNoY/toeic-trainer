@@ -1,3 +1,4 @@
+import { Icon } from './Icons'
 import { useEffect, useState } from 'react'
 import { getNote, putNote } from '../lib/db'
 import { href } from '../lib/router'
@@ -71,18 +72,18 @@ export function ItemExtras({ item, onChange }: { item: Item; onChange?: () => vo
         </details>
       )}
       <details className="sec" open={Boolean(note?.memo)}>
-        <summary>メモ（なぜ間違えたか）{note?.memo ? ' ✎' : ''}</summary>
+        <summary>メモ（なぜ間違えたか）{note?.memo && <Icon name="pen" size={14} />}</summary>
         <textarea value={draft} placeholder="例: 'in charge of' を聞き逃した／選択肢の言い換えに気づかなかった"
                   onChange={e => setDraft(e.target.value)}
                   onBlur={() => { if (note && draft !== note.memo) void save({ memo: draft }) }} />
       </details>
-      <div className="row" style={{ marginTop: 10 }}>
-        <button className={`btn small ${note?.flagged ? 'primary' : ''}`}
+      <div className="row" style={{ marginTop: 14 }}>
+        <button className="btn small" style={note?.flagged ? { color: 'var(--warn)', borderColor: 'rgb(217 119 6 / .5)', background: 'rgb(217 119 6 / .1)' } : undefined}
                 onClick={() => void save({ flagged: !note?.flagged })}>
-          {note?.flagged ? '★ 苦手に登録済み' : '☆ 苦手に登録'}
+          <Icon name={note?.flagged ? 'starFill' : 'star'} size={16} />{note?.flagged ? '苦手に登録済み' : '苦手に登録'}
         </button>
         {item.section === 'listening' && item.audio.length > 0 && (
-          <a className="btn small" href={href('/shadow', { id: item.id })}>シャドーイング</a>
+          <a className="btn small" href={href('/shadow', { id: item.id })}><Icon name="wave" size={16} />シャドーイング</a>
         )}
       </div>
     </>

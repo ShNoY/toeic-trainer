@@ -1,8 +1,10 @@
+import { Icon, Ring } from '../components/Icons'
 import { useEffect, useState } from 'react'
 import { allSessions } from '../lib/db'
 import { exportProgress, importProgress, type Backup } from '../lib/backup'
 import { PART_NAMES, type Library } from '../lib/library'
 import { href } from '../lib/router'
+import { dayKey, fmtDuration, streaks, useStudySummary } from '../lib/studyTime'
 import { qkey, type SessionRecord } from '../lib/types'
 
 const MODE: Record<string, string> = { practice: '練習', review: '復習', nonstop: '本番' }
@@ -10,7 +12,14 @@ const MODE: Record<string, string> = { practice: '練習', review: '復習', non
 export function Records({ lib, reload }: { lib: Library; reload: () => Promise<void> }) {
   const [sessions, setSessions] = useState<SessionRecord[]>([])
   const [msg, setMsg] = useState<string>()
+  const study = useStudySummary(lib)
   useEffect(() => { void allSessions().then(setSessions) }, [lib])
+  // a day counts once there is a minute of study or a finished session
+  const studied = new Set([
+    ...Object.entries(study?.byDay ?? {}).filter(([, s]) => s >= 60).map(([k]) => k),
+    ...sessions.map(s => dayKey(s.endedAt)),
+  ])
+  const streak = streaks(studied)
 
   // accuracy by part over every question's latest answer
   const parts = new Map<number, { seen: number; ok: number; total: number }>()
@@ -44,48 +53,79 @@ export function Records({ lib, reload }: { lib: Library; reload: () => Promise<v
 
   return (
     <>
-      <div className="top"><h1>記録</h1></div>
+      <header className="hero-head">
+        <div className="eyebrow grad">STATS</div>
+        <h1 className="display">記録</h1>
+      </header>
       <div className="card">
-        <h2>Part別の正答率（各問の最新の解答）</h2>
-        <div className="stat">
+        <h2>学習時間</h2>
+        <div className="streak">
+          <div className={`flame ${streak.today ? 'on' : ''}`}><Icon name="flame" size={26} /></div>
+          <div className="grow">
+            <div><b className="num">{streak.current}</b><span>日連続</span></div>
+            <div className="sub">{streak.current === 0 ? '今日から始めましょう' : streak.today ? '今日も達成！' : '今日やると記録がのびます'} ・ 最長 {streak.best}日</div>
+          </div>
+        </div>
+        <div className="stat" style={{ marginBottom: 14 }}>
+          <div><span className="sub">今日</span><b className="num" style={{ color: 'var(--accent)' }}>{study ? fmtDuration(study.today) : '–'}</b></div>
+          <div><span className="sub">合計</span><b className="num">{study ? fmtDuration(study.total) : '–'}</b></div>
+        </div>
+        <WeekBars byDay={study?.byDay ?? {}} />
+        <p className="faint" style={{ fontSize: 11, margin: '10px 0 0' }}>練習・本番・シャドーイング・解説の画面を開いている時間（3分以上操作がなく音声も止まっているときは数えません）。</p>
+      </div>
+
+      <div className="card">
+        <h2>Part別の正答率</h2>
+        <div className="part-grid">
           {[...parts.entries()].sort((a, b) => a[0] - b[0]).map(([p, r]) => (
-            <div key={p}>
-              <span className="sub">Part {p} {PART_NAMES[p]}</span>
-              <b>{r.seen ? Math.round((r.ok / r.seen) * 100) : '–'}%</b>
-              <span className="sub">{r.seen}/{r.total}問</span>
+            <div key={p} className="part-cell">
+              <Ring ok={r.total ? r.ok / r.total : 0} ng={r.total ? (r.seen - r.ok) / r.total : 0} size={48}
+                    label={r.seen ? Math.round((r.ok / r.seen) * 100) : '–'} />
+              <div className="grow">
+                <div className="pn">Part {p}</div>
+                <div className="ns">{PART_NAMES[p]}</div><div className="ns num faint">{r.seen}/{r.total}問</div>
+              </div>
             </div>
           ))}
         </div>
+        <p className="sub" style={{ margin: '10px 0 0' }}>円の中は解いた問題の正答率（各問の最新の解答）。緑＝正解、赤＝不正解、灰＝未着手。</p>
       </div>
 
       <div className="card">
         <h2>メモ（なぜ間違えたか） {memos.length}</h2>
         {!memos.length && <p className="sub">問題の解説画面でメモを書くと、ここに一覧で出ます。</p>}
         {memos.map(i => (
-          <div key={i.id} style={{ padding: '6px 0', borderTop: '1px solid var(--line)' }}>
-            <a href={href('/item', { id: i.id })}>{i.title}</a>
-            <div style={{ whiteSpace: 'pre-wrap', fontSize: 14 }}>{lib.notes.get(i.id)?.memo}</div>
-          </div>
+          <a key={i.id} href={href('/item', { id: i.id })} className="list-row" style={{ alignItems: 'flex-start' }}>
+            <span className="grow">
+              <b style={{ fontSize: 14 }}>{i.title}</b>
+              <div className="sub" style={{ whiteSpace: 'pre-wrap' }}>{lib.notes.get(i.id)?.memo}</div>
+            </span>
+            <Icon name="chevR" size={16} className="chev" />
+          </a>
         ))}
       </div>
 
       <div className="card">
         <h2>苦手 ★ {flagged.length}</h2>
         {flagged.map(i => (
-          <div key={i.id} style={{ padding: '3px 0' }}><a href={href('/item', { id: i.id })}>{i.title}</a></div>
+          <a key={i.id} href={href('/item', { id: i.id })} className="list-row">
+            <Icon name="starFill" size={14} className="warn" /><span className="grow">{i.title}</span>
+            <Icon name="chevR" size={16} className="chev" />
+          </a>
         ))}
-        {flagged.length > 0 && <a className="btn small" style={{ marginTop: 6 }} href={href('/start', { filter: 'flag' })}>苦手をまとめて解く</a>}
+        {!flagged.length && <p className="sub" style={{ margin: 0 }}>解説画面の「苦手に登録」で追加できます。</p>}
+        {flagged.length > 0 && <a className="btn small" style={{ marginTop: 10 }} href={href('/start', { filter: 'flag' })}><Icon name="play" size={13} />苦手をまとめて解く</a>}
       </div>
 
       <div className="card">
         <h2>履歴</h2>
         {!sessions.length && <p className="sub">まだありません。</p>}
         {sessions.slice(0, 50).map(s => (
-          <div key={s.id} className="row" style={{ padding: '5px 0', borderTop: '1px solid var(--line)' }}>
-            <span className="chip">{MODE[s.mode]}</span>
-            <span className="grow" style={{ fontSize: 14 }}>{s.label}</span>
-            <b>{s.correct}/{s.total}</b>
-            <span className="sub">{new Date(s.endedAt).toLocaleDateString()}</span>
+          <div key={s.id} className="list-row">
+            <span className={`chip ${s.mode === 'review' ? 'ng' : s.mode === 'nonstop' ? 'accent' : ''}`}>{MODE[s.mode]}</span>
+            <span className="grow" style={{ fontSize: 13, lineHeight: 1.4 }}>{s.label.replace(/^TOEIC/, '')}
+              <div className="faint" style={{ fontSize: 11 }}>{new Date(s.endedAt).toLocaleDateString()}</div></span>
+            <b className="num">{s.correct}<span className="sub">/{s.total}</span></b>
           </div>
         ))}
       </div>
@@ -96,15 +136,37 @@ export function Records({ lib, reload }: { lib: Library; reload: () => Promise<v
           解答履歴は端末ごとに保存されます。PCとスマホで続きをやるときは、書き出したファイルをもう一方で取り込んでください（重複は自動で除かれます）。
         </p>
         <div className="row">
-          <button className="btn" onClick={() => void download()}>書き出す</button>
-          <label className="btn">取り込む
+          <button className="btn small" onClick={() => void download()}><Icon name="download" size={16} />書き出す</button>
+          <label className="btn small"><Icon name="upload" size={16} />取り込む
             <input type="file" accept=".json,application/json" hidden
                    onChange={e => { const f = e.target.files?.[0]; if (f) void upload(f) }} />
           </label>
         </div>
         {msg && <p className="sub">{msg}</p>}
       </div>
-      <a className="btn block" href="#/import">パックを読み込み直す</a>
+      <a className="btn block" href="#/import"><Icon name="book" size={17} />パックを読み込み直す</a>
     </>
+  )
+}
+
+const WD = ['日', '月', '火', '水', '木', '金', '土']
+
+/** The last 7 days as small bars. */
+function WeekBars({ byDay }: { byDay: Record<string, number> }) {
+  const days = Array.from({ length: 7 }, (_, i) => {
+    const t = Date.now() - (6 - i) * 86400000
+    return { k: dayKey(t), wd: WD[new Date(t).getDay()], sec: byDay[dayKey(t)] ?? 0 }
+  })
+  const max = Math.max(...days.map(d => d.sec), 600)
+  return (
+    <div className="week">
+      {days.map((d, i) => (
+        <div key={d.k} className={i === 6 ? 'today' : ''}>
+          <span className="v num">{d.sec >= 60 ? Math.round(d.sec / 60) : ''}</span>
+          <i style={{ height: `${Math.max((d.sec / max) * 100, d.sec ? 4 : 0)}%` }} />
+          <span className="d">{d.wd}</span>
+        </div>
+      ))}
+    </div>
   )
 }

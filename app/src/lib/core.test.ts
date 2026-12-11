@@ -123,3 +123,27 @@ describe('pack import and progress', () => {
     expect((await allQState()).get('b/T1/P3/Q32-34#33')?.wrong).toBe(1)
   })
 })
+
+import { mergeStudyTime, summarize } from './studyTime'
+describe('study time', () => {
+  it('sums devices and merges idempotently', () => {
+    const pc = { pc: { '2026-12-10': 600, '2026-12-11': 300 } }
+    const phone = { ph: { '2026-12-11': 1200 } }
+    const merged = mergeStudyTime(pc, phone)
+    expect(mergeStudyTime(merged, phone)).toEqual(merged)
+    const s = summarize(merged, '2026-12-11')
+    expect(s.today).toBe(1500)
+    expect(s.total).toBe(2100)
+  })
+})
+
+import { streaks } from './studyTime'
+describe('streaks', () => {
+  const now = new Date('2026-12-11T10:00:00').getTime()
+  it('counts back from today, or from yesterday before today is done', () => {
+    expect(streaks(new Set(['2026-12-09', '2026-12-10', '2026-12-11']), now)).toEqual({ current: 3, best: 3, today: true })
+    expect(streaks(new Set(['2026-12-09', '2026-12-10']), now)).toEqual({ current: 2, best: 2, today: false })
+    expect(streaks(new Set(['2026-12-01', '2026-12-02', '2026-12-03', '2026-12-04', '2026-12-09']), now).current).toBe(0)
+    expect(streaks(new Set(['2026-11-30', '2026-12-01', '2026-12-02', '2026-12-09']), now).best).toBe(3)
+  })
+})

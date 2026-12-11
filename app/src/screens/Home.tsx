@@ -1,6 +1,7 @@
+import { Icon, Ring } from '../components/Icons'
 import { PART_NAMES, type Library } from '../lib/library'
 import { href } from '../lib/router'
-import { endOfToday, everWrong, isDue, isNew } from '../lib/srs'
+import { endOfToday, isDue, isNew } from '../lib/srs'
 import { qkey, type Item } from '../lib/types'
 
 function partStats(lib: Library, items: Item[]) {
@@ -13,15 +14,26 @@ function partStats(lib: Library, items: Item[]) {
   return { total, seen, correctLast, newItems: items.filter(i => isNew(i, lib.qs)).length }
 }
 
+const WEEK = ['日', '月', '火', '水', '木', '金', '土']
+
 export function Home({ lib }: { lib: Library }) {
+  const d = new Date()
+  const head = (
+    <header className="hero-head">
+      <div className="eyebrow grad">TOEIC Trainer</div>
+      <h1 className="display">{d.getMonth() + 1}月{d.getDate()}日<span className="faint">（{WEEK[d.getDay()]}）</span></h1>
+    </header>
+  )
   if (!lib.items.length) {
     return (
       <>
-        <div className="top"><h1>TOEIC トレーナー</h1></div>
-        <div className="card">
-          <h2>はじめに</h2>
-          <p>問題データ（パック）を読み込んでください。Ankiのデッキから書き出した <code>toeic-pack.zip</code> を使います。</p>
-          <a className="btn primary block" href="#/import">パックを読み込む</a>
+        {head}
+        <div className="hero">
+          <div className="label">はじめに</div>
+          <p style={{ margin: '8px 0 16px', color: 'rgb(255 255 255 / .8)' }}>
+            Ankiのデッキから書き出した <code>toeic-pack.zip</code> を読み込んでください。
+          </p>
+          <a className="btn light block" href="#/import"><Icon name="upload" />パックを読み込む</a>
         </div>
       </>
     )
@@ -29,53 +41,68 @@ export function Home({ lib }: { lib: Library }) {
   const now = Date.now()
   const due = lib.items.filter(i => isDue(i, lib.qs, now))
   const dueQ = [...lib.qs.values()].filter(s => s.due != null && s.due <= endOfToday(now)).length
-  const flagged = lib.items.filter(i => lib.notes.get(i.id)?.flagged)
-  const wrongEver = lib.items.filter(i => everWrong(i, lib.qs))
+  const flagged = lib.items.filter(i => lib.notes.get(i.id)?.flagged).length
+  const all = partStats(lib, lib.items)
+  const acc = all.seen ? Math.round((all.correctLast / all.seen) * 100) : null
 
   return (
     <>
-      <div className="top"><h1>TOEIC トレーナー</h1></div>
-      <div className="card">
-        <div className="row">
-          <a className="btn primary grow" href={href('/practice', { filter: 'due' })} aria-disabled={!due.length}
-             style={{ textAlign: 'center', textDecoration: 'none', opacity: due.length ? 1 : 0.5 }}>
-            今日の復習　<b>{dueQ}</b>問
-          </a>
-          <a className="btn grow" href={href('/start', { filter: 'flag' })}
-             style={{ textAlign: 'center', textDecoration: 'none' }}>苦手 ★ {flagged.length}</a>
-        </div>
-        <p className="sub" style={{ margin: '8px 0 0' }}>
-          復習は「新規」とは別に出ます。新規の練習に復習が混ざることはありません。
-          {wrongEver.length > 0 && <> 間違えたことのあるセット: {wrongEver.length}</>}
-        </p>
+      {head}
+      <div className="hero">
+        <div className="label">今日の復習</div>
+        <div className="count num">{dueQ}<small>問</small></div>
+        <p className="note">{dueQ ? '間違えた問題が戻ってきています。新規とは別に解きます。' : '今日の復習はありません。新しい問題に進みましょう。'}</p>
+        <a className="btn light block" href={href('/practice', { filter: 'due' })} aria-disabled={!due.length}>
+          <Icon name="play" size={16} />復習をはじめる
+        </a>
       </div>
 
+      <div className="stats">
+        <div><span>解答済み</span><b className="num">{all.seen}</b><span className="num">/ {all.total}問</span></div>
+        <div><span>正答率</span><b className="num">{acc ?? '–'}<small style={{ fontSize: 13 }}>%</small></b><span>最新の解答</span></div>
+        <a href={href('/start', { filter: 'flag' })}><span>苦手</span><b className="num" style={{ color: 'var(--warn)' }}>{flagged}</b><span>★ を解く →</span></a>
+      </div>
+
+      <p className="faint" style={{ fontSize: 11, margin: '10px 2px 0' }}>
+        円＝正答率（緑 正解・赤 不正解）　<span style={{ color: 'var(--accent-2)' }}>●</span> まだ解いていないセット数
+      </p>
+
       {lib.books.map(b => (
-        <div className="card" key={b.id}>
-          <h2>{b.title}</h2>
+        <section key={b.id}>
+          <div className="section-title">
+            <span className={`tag ${b.section === 'listening' ? 'listen' : 'read'}`}>{b.section === 'listening' ? 'LISTENING' : 'READING'}</span>
+            <h2>{b.title.replace(/^TOEIC/, '')}</h2>
+          </div>
           {b.tests.map(t => {
             const its = lib.items.filter(i => i.book === b.id && i.test === t.test)
             const st = partStats(lib, its)
             return (
-              <div key={t.test} style={{ borderTop: '1px solid var(--line)', padding: '10px 0 4px' }}>
-                <div className="row" style={{ marginBottom: 6 }}>
-                  <b>TEST{t.test}</b>
-                  <span className="sub">{st.seen}/{st.total}問 解答済み</span>
-                  <a className="btn small right" href={href('/nonstop', { book: b.id, test: t.test })}>本番モード</a>
+              <div className="card" key={t.test}>
+                <div className="test-head">
+                  <div className="test-no">TEST<b>{t.test}</b></div>
+                  <div className="grow">
+                    <div className="sub num">{st.seen} / {st.total}問</div>
+                    <div className="meter">
+                      <i className="g" style={{ width: `${(st.correctLast / st.total) * 100}%` }} />
+                      <i className="r" style={{ width: `${((st.seen - st.correctLast) / st.total) * 100}%` }} />
+                    </div>
+                  </div>
+                  <a className="btn small" href={href('/nonstop', { book: b.id, test: t.test })}>
+                    <Icon name="bolt" size={15} />本番
+                  </a>
                 </div>
                 <div className="part-grid">
                   {t.parts.map(p => {
-                    const pi = its.filter(i => i.part === p)
-                    const s = partStats(lib, pi)
+                    const s = partStats(lib, its.filter(i => i.part === p))
+                    const pct = s.seen ? Math.round((s.correctLast / s.seen) * 100) : null
                     return (
-                      <a key={p} className="part-cell" style={{ textDecoration: 'none', color: 'inherit' }}
-                         href={href('/start', { book: b.id, test: t.test, part: p })}>
-                        <b>Part {p}</b> <span className="sub">{PART_NAMES[p]}</span>
-                        <div className="bar">
-                          <i className="g" style={{ width: `${(s.correctLast / s.total) * 100}%` }} />
-                          <i className="r" style={{ width: `${((s.seen - s.correctLast) / s.total) * 100}%` }} />
+                      <a key={p} className="part-cell" href={href('/start', { book: b.id, test: t.test, part: p })}>
+                        <Ring ok={s.correctLast / s.total} ng={(s.seen - s.correctLast) / s.total}
+                              label={pct == null ? '–' : pct} />
+                        <div className="grow">
+                          <div className="pn">Part {p}{s.newItems > 0 && <span className="new">{s.newItems}</span>}</div>
+                          <div className="ns">{PART_NAMES[p]}</div>
                         </div>
-                        <div className="sub">新規 {s.newItems} / {pi.length}</div>
                       </a>
                     )
                   })}
@@ -83,7 +110,7 @@ export function Home({ lib }: { lib: Library }) {
               </div>
             )
           })}
-        </div>
+        </section>
       ))}
     </>
   )

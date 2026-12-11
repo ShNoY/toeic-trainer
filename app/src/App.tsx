@@ -1,3 +1,6 @@
+import { useEffect } from 'react'
+import { Icon, type IconName } from './components/Icons'
+import { useStudyTracker } from './lib/studyTime'
 import { useLibrary } from './lib/library'
 import { useRoute } from './lib/router'
 import { Home } from './screens/Home'
@@ -9,14 +12,17 @@ import { Records } from './screens/Records'
 import { Shadow } from './screens/Shadow'
 import { Start } from './screens/Start'
 
-const TABS = [
-  { path: '/', icon: '◎', name: 'ホーム' },
-  { path: '/shadow', icon: '♪', name: 'シャドーイング' },
-  { path: '/records', icon: '▤', name: '記録' },
+const TABS: { path: string; icon: IconName; name: string }[] = [
+  { path: '/', icon: 'home', name: 'ホーム' },
+  { path: '/shadow', icon: 'wave', name: 'シャドーイング' },
+  { path: '/records', icon: 'chart', name: '記録' },
 ]
 
 export default function App() {
   const { path, params } = useRoute()
+  useEffect(() => { scrollTo(0, 0) }, [path, params.toString()])
+  const studying = path === '/practice' || path === '/nonstop' || path === '/item' || (path === '/shadow' && params.has('id'))
+  useStudyTracker(studying)
   const { lib, reload } = useLibrary()
   if (!lib) return <div className="empty">読み込み中…</div>
 
@@ -41,7 +47,7 @@ export default function App() {
         <nav className="tabs">
           {TABS.map(t => (
             <a key={t.path} href={`#${t.path}`} className={path === t.path ? 'on' : ''}>
-              <span className="i">{t.icon}</span>{t.name}
+              <Icon name={t.icon} size={22} />{t.name}
             </a>
           ))}
         </nav>

@@ -1,3 +1,4 @@
+import { Icon } from '../components/Icons'
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { fmt } from '../components/AudioPlayer'
 import { Script } from '../components/ItemExtras'
@@ -28,7 +29,10 @@ function ShadowList({ lib, params }: Props) {
   const tests = [...new Set(listening.map(i => `${i.book}|${i.test}`))]
   return (
     <>
-      <Top title="シャドーイング" />
+      <header className="hero-head">
+        <div className="eyebrow" style={{ color: 'var(--listen)' }}>SHADOWING</div>
+        <h1 className="display">シャドーイング</h1>
+      </header>
       <div className="card">
         <div className="row">
           <div className="seg">
@@ -42,12 +46,14 @@ function ShadowList({ lib, params }: Props) {
         const rows = listening.filter(i => i.book === b && i.test === Number(t))
         return (
           <div className="card" key={k}>
-            <h2>{lib.books.find(x => x.id === b)?.title} TEST{t}</h2>
+            <h2>{lib.books.find(x => x.id === b)?.title.replace(/^TOEIC/, '')} ・ TEST {t}</h2>
             <div className="seglist">
               {rows.map(i => (
-                <a key={i.id} className="btn small" style={{ textAlign: 'left', textDecoration: 'none' }}
-                   href={href('/shadow', { id: i.id })}>
-                  {lib.notes.get(i.id)?.flagged ? '★ ' : ''}{i.title.replace(/^TEST\d+ /, '')}
+                <a key={i.id} href={href('/shadow', { id: i.id })}>
+                  <Icon name="headphones" size={16} className="faint" />
+                  <span className="grow">{i.title.replace(/^TEST\d+ /, '')}</span>
+                  {lib.notes.get(i.id)?.flagged && <Icon name="starFill" size={14} className="warn" />}
+                  <Icon name="chevR" size={15} className="faint" />
                 </a>
               ))}
             </div>
@@ -153,8 +159,8 @@ function ShadowItem({ item }: { item: Item; lib: Library }) {
       <Top title={`シャドーイング ${item.title}`} />
       <audio ref={a} src={url} preload="auto" />
       <div className="card">
-        <div className="row" style={{ marginBottom: 8 }}>
-          <div className="seg">
+        <div style={{ marginBottom: 10 }}>
+          <div className="seg" style={{ display: 'flex' }}>
             {([['through', '通し'], ['repeat', 'リピート'], ['shadow', 'シャドーイング']] as [RunMode, string][]).map(([m, n]) => (
               <button key={m} className={mode === m ? 'on' : ''} onClick={() => { stop(); setMode(m) }}>{n}</button>
             ))}
@@ -165,22 +171,26 @@ function ShadowItem({ item }: { item: Item; lib: Library }) {
           {mode === 'repeat' && 'フレーズごとに止まります。止まっている間に、聞いたとおりに声に出してください。'}
           {mode === 'shadow' && '音声に少し遅れて、かぶせるように声に出します。慣れたらスクリプトを隠してください。'}
         </p>
-        <div className="row" style={{ marginBottom: 8 }}>
-          <span className="sub">速度</span>
-          <div className="seg">
+        <div className="field">
+          <span className="lbl">速度</span>
+          <div className="seg tight">
             {RATES.map(r => <button key={r} className={rate === r ? 'on' : ''} onClick={() => setRate(r)}>{r}×</button>)}
           </div>
         </div>
-        <div className="row" style={{ marginBottom: 8 }}>
+        <div style={{ display: 'grid', gap: 10, marginBottom: 14 }}>
           {item.part >= 3 && <label className="toggle"><input type="checkbox" checked={talkOnly} onChange={e => { stop(); setTalkOnly(e.target.checked) }} /> 会話・トークのみ（設問の読み上げを除く）</label>}
           <label className="toggle"><input type="checkbox" checked={loop} onChange={e => setLoop(e.target.checked)} /> くり返す</label>
         </div>
         {mode === 'repeat' && (
-          <div className="row" style={{ marginBottom: 8 }}>
-            <span className="sub">各フレーズ</span>
-            <div className="seg">{[1, 2, 3].map(n => <button key={n} className={reps === n ? 'on' : ''} onClick={() => setReps(n)}>{n}回</button>)}</div>
-            <span className="sub">間</span>
-            <div className="seg">{[0.8, 1.2, 1.6, 2].map(g => <button key={g} className={gapFactor === g ? 'on' : ''} onClick={() => setGapFactor(g)}>{g}倍</button>)}</div>
+          <div className="row" style={{ gap: 14, alignItems: 'flex-start' }}>
+            <div className="field">
+              <span className="lbl">各フレーズ</span>
+              <div className="seg tight">{[1, 2, 3].map(n => <button key={n} className={reps === n ? 'on' : ''} onClick={() => setReps(n)}>{n}回</button>)}</div>
+            </div>
+            <div className="field">
+              <span className="lbl">声に出す間</span>
+              <div className="seg tight">{[0.8, 1.2, 1.6, 2].map(g => <button key={g} className={gapFactor === g ? 'on' : ''} onClick={() => setGapFactor(g)}>{g}倍</button>)}</div>
+            </div>
           </div>
         )}
         {mode === 'shadow' && (
@@ -191,8 +201,8 @@ function ShadowItem({ item }: { item: Item; lib: Library }) {
         )}
         <div className="row">
           {!busy
-            ? <button className="btn primary" disabled={!segs.length} onClick={() => void start(Math.max(cur, 0))}>▶ 開始</button>
-            : <button className="btn" onClick={stop}>■ 停止</button>}
+            ? <button className="btn primary" disabled={!segs.length} onClick={() => void start(Math.max(cur, 0))}><Icon name="play" size={15} />開始</button>
+            : <button className="btn" onClick={stop}><Icon name="stop" size={14} />停止</button>}
           <span className="sub">{status || (seg ? `${segs.length}フレーズ・${fmt(rangeEnd)}` : '')}</span>
         </div>
         {rec.url && (
@@ -230,7 +240,9 @@ function ShadowItem({ item }: { item: Item; lib: Library }) {
             {segs.map((s, i) => (
               <button key={i} className={i === cur ? 'on' : ''}
                       onClick={() => { stop(); setTimeout(() => void start(i), 30) }}>
-                {String(i + 1).padStart(2, '0')}　{fmt(s.start)}–{fmt(s.end)}　（{(s.end - s.start).toFixed(1)}秒）
+                <span className="idx">{String(i + 1).padStart(2, '0')}</span>
+                <span className="grow">{fmt(s.start)} – {fmt(s.end)}</span>
+                <span className="sub">{(s.end - s.start).toFixed(1)}s</span>
               </button>
             ))}
           </div>

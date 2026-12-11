@@ -1,3 +1,4 @@
+import { Icon, Ring } from '../components/Icons'
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { fmt } from '../components/AudioPlayer'
 import { Img } from '../components/Img'
@@ -82,18 +83,25 @@ export function Nonstop({ lib, params, reload }: Props) {
     return (
       <>
         <Top title="本番モード" />
+        <header style={{ padding: '6px 2px 16px' }}>
+          <div className="eyebrow" style={{ color: 'var(--warn)' }}>NONSTOP</div>
+          <h1 className="display">{label.replace(/^TOEIC/, '')}</h1>
+        </header>
         <div className="card">
-          <h2>{label}</h2>
+          <div className="stat" style={{ marginBottom: 14 }}>
+            <div><span className="sub">問題数</span><b className="num">{nq}</b></div>
+            <div><span className="sub">{book.section === 'listening' ? '形式' : '制限時間'}</span><b>{book.section === 'listening' ? 'ノンストップ' : '75分'}</b></div>
+          </div>
           <p className="sub">
-            {nq}問 ・ {book.section === 'listening'
+            {book.section === 'listening'
               ? '音声は止まらずに最後まで流れます。解答は最後にまとめて採点します。'
               : '75分のタイマーで解きます。問題は自由に行き来できます。'}
           </p>
           {book.section === 'listening' && (
             <p className="sub">Part 3/4 は、本番と同じく音声の合間に次のセットの設問を先読みできます。画面は自動でスリープしないようにします。</p>
           )}
-          <button className="btn primary block" onClick={() => { setStartedAt(Date.now()); setState('running') }}>
-            開始
+          <button className="btn primary block" style={{ minHeight: 52, fontSize: 16 }} onClick={() => { setStartedAt(Date.now()); setState('running') }}>
+            <Icon name="play" size={16} />開始
           </button>
         </div>
       </>
@@ -168,17 +176,17 @@ function ListeningRun({ items, picks, pick, onFinish, title }: RunProps) {
 
   return (
     <>
-      <Top title={title} right={<span className="chip">{idx + 1} / {items.length}</span>} />
+      <Top title={title} right={<span className="chip num">{idx + 1} / {items.length}</span>} progress={idx / items.length} />
       <audio ref={audio} preload="auto" onEnded={advance}
              onTimeUpdate={e => setT(e.currentTarget.currentTime)}
              onPlay={() => setPaused(false)} onPause={e => { if (!e.currentTarget.ended) setPaused(true) }} />
       {banner ? (
-        <div className="card empty"><div className="big">{banner}</div><div className="sub">まもなく始まります</div></div>
+        <div className="card banner"><div className="big">{banner}</div><div className="sub">まもなく始まります</div></div>
       ) : (
         <div className="card">
           <div className="row" style={{ marginBottom: 6 }}>
-            <b>{it.title}</b>
-            <span className="time sub right">{fmt(t)}</span>
+            <span className="chip accent">Part {it.part}</span><b>{it.title}</b>
+            <span className="chip right num"><span className={paused ? '' : 'rec-dot'} style={{ background: 'var(--accent-2)' }} />{fmt(t)}</span>
           </div>
           {it.images.map(im => <div key={im} style={{ marginBottom: 10 }}><Img name={im} photo={it.section === 'listening'} /></div>)}
           {it.questions.map(q => (
@@ -199,9 +207,10 @@ function ListeningRun({ items, picks, pick, onFinish, title }: RunProps) {
       )}
       {sheet && <AnswerSheet items={items} picks={picks} pick={pick} current={it.id} />}
       <div className="dock row">
-        <button className="btn small" onClick={() => setSheet(s => !s)}>{sheet ? '解答用紙を閉じる' : '解答用紙'}</button>
-        {paused && <button className="btn small primary" onClick={() => void audio.current?.play()}>▶ 再開</button>}
-        {!paused && <button className="btn small" onClick={() => audio.current?.pause()}>❚❚</button>}
+        <button className={`btn small ${sheet ? 'on' : ''}`} onClick={() => setSheet(s => !s)}><Icon name="sheet" size={16} />解答用紙</button>
+        {paused
+          ? <button className="btn small primary" onClick={() => void audio.current?.play()}><Icon name="play" size={14} />再開</button>
+          : <button className="btn small icon" aria-label="一時停止" onClick={() => audio.current?.pause()}><Icon name="pause" size={14} /></button>}
         <button className="btn small right"
                 onClick={() => { if (confirm('ここで終了して採点しますか？（まだ流れていない問題は採点しません）')) { audio.current?.pause(); onFinish(idx) } }}>
           終了して採点
@@ -231,7 +240,8 @@ function ReadingRun({ items, picks, pick, onFinish, title }: RunProps) {
   return (
     <>
       <div ref={top} />
-      <Top title={title} right={<span className={`chip ${left < 300 ? 'ng' : ''}`}>残り {fmt(left)}</span>} />
+      <Top title={title} right={<span className={`chip num ${left < 300 ? 'ng' : 'accent'}`}><Icon name="clock" size={13} />{fmt(left)}</span>}
+           progress={answered / total} />
       <div className="card">
         <div className="row" style={{ marginBottom: 6 }}><b>{it.title}</b><span className="sub right">{answered}/{total} 解答済み</span></div>
         {it.images.map(im => <div key={im} style={{ marginBottom: 10 }}><Img name={im} photo={it.section === 'listening'} /></div>)}
@@ -243,9 +253,9 @@ function ReadingRun({ items, picks, pick, onFinish, title }: RunProps) {
       {sheet && <AnswerSheet items={items} picks={picks} pick={pick} current={it.id}
                              onJump={id => { setIdx(items.findIndex(i => i.id === id)); setSheet(false) }} />}
       <div className="dock row">
-        <button className="btn small" disabled={idx === 0} onClick={() => setIdx(idx - 1)}>← 前</button>
-        <button className="btn small" onClick={() => setSheet(s => !s)}>解答用紙</button>
-        <button className="btn small" disabled={idx + 1 >= items.length} onClick={() => setIdx(idx + 1)}>次 →</button>
+        <button className="btn small icon" aria-label="前" disabled={idx === 0} onClick={() => setIdx(idx - 1)}><Icon name="chevL" size={16} /></button>
+        <button className={`btn small ${sheet ? 'on' : ''}`} onClick={() => setSheet(s => !s)}><Icon name="sheet" size={16} />解答用紙</button>
+        <button className="btn small icon" aria-label="次" disabled={idx + 1 >= items.length} onClick={() => setIdx(idx + 1)}><Icon name="chevR" size={16} /></button>
         <button className="btn small primary right"
                 onClick={() => { if (confirm(`提出して採点しますか？（${total - answered}問 未回答）`)) onFinish() }}>提出</button>
       </div>
@@ -285,10 +295,14 @@ function NonstopResult({ lib, rec, items }: { lib: Library; rec: SessionRecord; 
     <>
       <Top title="本番モード 結果" />
       <div className="card">
-        <div className="sub">{rec.label}</div>
-        <div className="big">{rec.correct} / {rec.total}</div>
-        <div className="sub">正答率 {Math.round((rec.correct / rec.total) * 100)}% ・ 所要 {fmt((rec.endedAt - rec.startedAt) / 1000)}</div>
-        <div className="stat" style={{ marginTop: 10 }}>
+        <div className="sub" style={{ marginBottom: 12 }}>{rec.label}</div>
+        <div className="score">
+          <Ring ok={rec.correct / rec.total} ng={1 - rec.correct / rec.total} size={84}
+                label={<span style={{ fontSize: 18 }}>{Math.round((rec.correct / rec.total) * 100)}%</span>} />
+          <div><div className="big num">{rec.correct}<small> / {rec.total}</small></div>
+            <div className="sub">所要 {fmt((rec.endedAt - rec.startedAt) / 1000)}</div></div>
+        </div>
+        <div className="stat">
           {Object.entries(rec.byPart).map(([p, v]) => (
             <div key={p}><span className="sub">Part {p}</span><b>{v.correct}/{v.total}</b></div>
           ))}
@@ -299,11 +313,13 @@ function NonstopResult({ lib, rec, items }: { lib: Library; rec: SessionRecord; 
         <div className="card">
           <h2>間違えた問題（{wrong.length}セット）</h2>
           {wrong.map(id => (
-            <div key={id} style={{ padding: '3px 0' }}><a href={href('/item', { id })}>{lib.byId.get(id)?.title}</a></div>
+            <a key={id} href={href('/item', { id })} className="list-row">
+              <span className="grow">{lib.byId.get(id)?.title}</span><Icon name="chevR" size={16} className="chev" />
+            </a>
           ))}
         </div>
       )}
-      <a className="btn block" href="#/">ホームへ</a>
+      <a className="btn primary block" href="#/">ホームへ</a>
     </>
   )
 }

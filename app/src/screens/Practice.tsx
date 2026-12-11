@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from 'react'
 import { AudioPlayer } from '../components/AudioPlayer'
+import { Icon, Ring } from '../components/Icons'
 import { Img } from '../components/Img'
 import { ItemExtras } from '../components/ItemExtras'
 import { QuestionBlock } from '../components/QuestionBlock'
@@ -143,17 +144,18 @@ export function Practice({ lib, params, reload }: Props) {
   return (
     <>
       <div ref={top} />
-      <Top title={`${item.title}`} right={<span className="chip">{idx + 1} / {queue.length}</span>} />
+      <Top title={`${item.title}`} right={<span className="chip num">{idx + 1} / {queue.length}</span>}
+           progress={(idx + (revealed ? 1 : 0)) / queue.length} />
       <div className="card">
-        <div className="row" style={{ marginBottom: 8 }}>
-          <span className="chip">{FILTER_NAMES[filter]}</span>
-          {mode === 'review' && <span className="chip ng">復習</span>}
+        <div className="row" style={{ marginBottom: 12 }}>
+          <span className={`chip ${mode === 'review' ? 'ng' : 'accent'}`}>{mode === 'review' ? '復習' : FILTER_NAMES[filter]}</span>
+          <span className="chip">Part {item.part}</span>
         </div>
         {item.images.map(im => <div key={im} style={{ marginBottom: 10 }}><Img name={im} photo={item.section === 'listening'} /></div>)}
         {item.section === 'listening' && item.audio[0] && (
           phase === 'prep'
             ? <Prep seconds={item.prep ?? 0} onDone={() => setPhase('go')} />
-            : <div style={{ margin: '4px 0 12px' }}><AudioPlayer key={item.id} name={item.audio[0]} autoPlay /></div>
+            : <AudioPlayer key={item.id} name={item.audio[0]} autoPlay />
         )}
         {item.questions.map(q => (
           <QuestionBlock key={q.no} item={item} q={q} choice={picks[q.no]} reveal={revealed}
@@ -168,11 +170,13 @@ export function Practice({ lib, params, reload }: Props) {
       </div>
       {revealed && (
         <div className="dock row">
-          <span className="sub grow">
-            {log.filter(a => a.correct).length} / {log.length} 正解
+          <span className="grow">
+            <span className="sub">このセッション</span><br />
+            <b className="num" style={{ color: 'var(--ok)' }}>{log.filter(a => a.correct).length}</b>
+            <span className="sub num"> / {log.length} 正解</span>
           </span>
           <button className="btn primary" onClick={next}>
-            {idx + 1 < queue.length ? '次へ →' : '結果を見る'}
+            {idx + 1 < queue.length ? <>次へ<Icon name="arrowR" size={17} /></> : '結果を見る'}
           </button>
         </div>
       )}
@@ -189,22 +193,24 @@ function Prep({ seconds, onDone }: { seconds: number; onDone: () => void }) {
     return () => clearTimeout(t)
   }, [left, onDone])
   return (
-    <div style={{ margin: '4px 0 12px' }}>
-      <div className="row">
-        <b>先読み</b><span className="sub">あと {left} 秒で音声が始まります</span>
-        <button className="btn small right" onClick={onDone}>すぐ再生</button>
+    <div className="prep-box">
+      <div className="sec-left">{left}</div>
+      <div className="grow">
+        <b style={{ fontSize: 14 }}>先読み</b> <span className="sub">秒後に再生</span>
+        <div className="prep"><i style={{ width: `${(left / seconds) * 100}%` }} /></div>
       </div>
-      <div className="prep"><i style={{ width: `${(left / seconds) * 100}%` }} /></div>
+      <button className="btn small" onClick={onDone}><Icon name="play" size={13} />再生</button>
     </div>
   )
 }
 
-export function Top({ title, right }: { title: string; right?: React.ReactNode }) {
+export function Top({ title, right, progress }: { title: string; right?: React.ReactNode; progress?: number }) {
   return (
     <div className="top">
-      <button className="back" aria-label="戻る" onClick={() => history.back()}>‹</button>
+      <button className="back" aria-label="戻る" onClick={() => history.back()}><Icon name="chevL" size={18} /></button>
       <h1>{title}</h1>
       {right}
+      {progress != null && <div className="progress-top"><i style={{ width: `${progress * 100}%` }} /></div>}
     </div>
   )
 }
@@ -218,10 +224,13 @@ export function Summary({ lib, log, label }: { lib: Library; log: SessionRecord[
     <>
       <Top title="結果" />
       <div className="card">
-        <div className="sub">{label}</div>
-        <div className="big">{ok} / {log.length}</div>
-        <div className="sub">正答率 {log.length ? Math.round((ok / log.length) * 100) : 0}%</div>
-        <div className="stat" style={{ marginTop: 10 }}>
+        <div className="sub" style={{ marginBottom: 12 }}>{label}</div>
+        <div className="score">
+          <Ring ok={log.length ? ok / log.length : 0} ng={log.length ? 1 - ok / log.length : 0} size={84}
+                label={<span style={{ fontSize: 18 }}>{log.length ? Math.round((ok / log.length) * 100) : 0}%</span>} />
+          <div><div className="big num">{ok}<small> / {log.length}</small></div><div className="sub">正解</div></div>
+        </div>
+        <div className="stat">
           {parts.map(p => {
             const r = log.filter(a => lib.byId.get(a.itemId)?.part === p)
             return <div key={p}><span className="sub">Part {p}</span><b>{r.filter(a => a.correct).length}/{r.length}</b></div>
@@ -232,14 +241,14 @@ export function Summary({ lib, log, label }: { lib: Library; log: SessionRecord[
         <div className="card">
           <h2>間違えた問題</h2>
           {wrongItems.map(i => (
-            <div key={i.id} className="row" style={{ padding: '4px 0' }}>
-              <a href={href('/item', { id: i.id })} className="grow">{i.title}</a>
-            </div>
+            <a key={i.id} href={href('/item', { id: i.id })} className="list-row">
+              <span className="grow">{i.title}</span><Icon name="chevR" size={16} className="chev" />
+            </a>
           ))}
           <p className="sub">明日から「今日の復習」に出てきます。</p>
         </div>
       )}
-      <a className="btn block" href="#/">ホームへ</a>
+      <a className="btn primary block" href="#/">ホームへ</a>
     </>
   )
 }
