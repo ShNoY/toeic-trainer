@@ -22,7 +22,9 @@ export interface Item {
   id: string
   book: string
   section: 'listening' | 'reading'
+  /** the unit the item belongs to: a mock test's TEST number, a drill book's Day / Unit / chapter (1-based order) */
   test: number
+  /** TOEIC part 1–7, or any grouping number the book defines in Book.partNames; 0 = none */
   part: number
   title: string
   first: number
@@ -33,13 +35,47 @@ export interface Item {
   script: string
   translation: string[]
   vocab: string[]
+  /**
+   * Choices are only heard, not printed (TOEIC Part 1/2), so they show as bare
+   * letters until the answer is revealed. Absent: decided by section and part.
+   */
+  spoken?: boolean
+  /**
+   * The audio is a talk followed by spoken questions with pauses (TOEIC Part
+   * 3/4): question preview, script open by default, talk-only shadowing.
+   * Absent: decided by section and part.
+   */
+  talk?: boolean
+}
+
+/**
+ * - mock: full practice tests. Units are TESTs and 本番モード is offered.
+ * - drill: a workbook split into Days / Units / chapters by topic. No 本番モード.
+ */
+export type BookKind = 'mock' | 'drill'
+
+export interface Unit {
+  test: number
+  parts: number[]
+  /** the chapter's own title, e.g. 'WH疑問文' */
+  name?: string
 }
 
 export interface Book {
   id: string
   title: string
   section: 'listening' | 'reading'
-  tests: { test: number; parts: number[] }[]
+  tests: Unit[]
+  /** default 'mock' */
+  kind?: BookKind
+  /** word shown before a unit number: 'TEST' (default), 'Day', 'Unit', '章' … */
+  unitLabel?: string
+  /** names for the book's part numbers; overrides the TOEIC names */
+  partNames?: Record<string, string>
+  /** how a part is shown, e.g. 'Part {n}' (default) or '{name}' to show only the name */
+  partFormat?: string
+  /** minutes for a reading 本番モード; default 75 */
+  timeLimit?: number
 }
 
 export interface Pack {

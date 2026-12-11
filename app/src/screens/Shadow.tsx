@@ -4,6 +4,7 @@ import { fmt } from '../components/AudioPlayer'
 import { Script } from '../components/ItemExtras'
 import { segment, type Segmentation } from '../lib/audio'
 import { type Library } from '../lib/library'
+import { isTalk, partLabel, shortTitle, unitTitle } from '../lib/meta'
 import { useMediaUrl } from '../lib/media'
 import { href, num } from '../lib/router'
 import type { Item } from '../lib/types'
@@ -22,9 +23,14 @@ export function Shadow({ lib, params }: Props) {
 
 function ShadowList({ lib, params }: Props) {
   const test = num(params, 'test')
-  const [part, setPart] = useState(num(params, 'part') ?? 3)
+  const bookId = params.get('book')
+  const audible = lib.items.filter(i => i.section === 'listening' && i.audio.length && (!bookId || i.book === bookId))
+  // the parts worth shadowing: talks, plus anything longer than a photo's four lines
+  const parts = [...new Set(audible.filter(i => isTalk(i) || i.part !== 1).map(i => i.part))].sort((a, b) => a - b)
+  const [part, setPart] = useState(num(params, 'part') ?? (parts.includes(3) ? 3 : parts[0]))
   const [flagOnly, setFlagOnly] = useState(false)
-  const listening = lib.items.filter(i => i.section === 'listening' && i.audio.length &&
+  const book0 = lib.books.find(b => b.id === (bookId ?? audible[0]?.book))
+  const listening = audible.filter(i =>
     i.part === part && (test == null || i.test === test) && (!flagOnly || lib.notes.get(i.id)?.flagged))
   const tests = [...new Set(listening.map(i => `${i.book}|${i.test}`))]
   return (
@@ -36,7 +42,7 @@ function ShadowList({ lib, params }: Props) {
       <div className="card">
         <div className="row">
           <div className="seg">
-            {[2, 3, 4].map(p => <button key={p} className={part === p ? 'on' : ''} onClick={() => setPart(p)}>Part {p}</button>)}
+            {parts.map(p => <button key={p} className={part === p ? 'on' : ''} onClick={() => setPart(p)}>{partLabel(book0, p) || '全部'}</button>)}
           </div>
           <label className="toggle"><input type="checkbox" checked={flagOnly} onChange={e => setFlagOnly(e.target.checked)} /> 苦手のみ</label>
         </div>
@@ -46,12 +52,12 @@ function ShadowList({ lib, params }: Props) {
         const rows = listening.filter(i => i.book === b && i.test === Number(t))
         return (
           <div className="card" key={k}>
-            <h2>{lib.books.find(x => x.id === b)?.title.replace(/^TOEIC/, '')} ・ TEST {t}</h2>
+            <h2>{shortTitle(lib.books.find(x => x.id === b))} ・ {unitTitle(lib.books.find(x => x.id === b), Number(t))}</h2>
             <div className="seglist">
               {rows.map(i => (
                 <a key={i.id} href={href('/shadow', { id: i.id })}>
                   <Icon name="headphones" size={16} className="faint" />
-                  <span className="grow">{i.title.replace(/^TEST\d+ /, '')}</span>
+                  <span className="grow">{i.title.replace(/^(TEST|Day|Unit)\s*\d+ /, '')}</span>
                   {lib.notes.get(i.id)?.flagged && <Icon name="starFill" size={14} className="warn" />}
                   <Icon name="chevR" size={15} className="faint" />
                 </a>
@@ -74,7 +80,7 @@ function ShadowItem({ item }: { item: Item; lib: Library }) {
   const [seg, setSeg] = useState<Segmentation | null>(null)
   const [rate, setRate] = useState(1)
   const [mode, setMode] = useState<RunMode>('repeat')
-  const [talkOnly, setTalkOnly] = useState(item.part >= 3)
+  const [talkOnly, setTalkOnly] = useState(isTalk(item))
   const [showScript, setShowScript] = useState(true)
   const [showJa, setShowJa] = useState(false)
   const [reps, setReps] = useState(1)
@@ -178,7 +184,7 @@ function ShadowItem({ item }: { item: Item; lib: Library }) {
           </div>
         </div>
         <div style={{ display: 'grid', gap: 10, marginBottom: 14 }}>
-          {item.part >= 3 && <label className="toggle"><input type="checkbox" checked={talkOnly} onChange={e => { stop(); setTalkOnly(e.target.checked) }} /> 会話・トークのみ（設問の読み上げを除く）</label>}
+          {isTalk(item) && <label className="toggle"><input type="checkbox" checked={talkOnly} onChange={e => { stop(); setTalkOnly(e.target.checked) }} /> 会話・トークのみ（設問の読み上げを除く）</label>}
           <label className="toggle"><input type="checkbox" checked={loop} onChange={e => setLoop(e.target.checked)} /> くり返す</label>
         </div>
         {mode === 'repeat' && (

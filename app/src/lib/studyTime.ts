@@ -131,3 +131,15 @@ export function streaks(days: Set<string>, now = Date.now()) {
   }
   return { current, best: Math.max(best, current), today: days.has(back(0)) }
 }
+
+/** Study time plus the streak, where a day counts once it has a minute of study or a finished session. */
+export function useStreak(dep: unknown) {
+  const study = useStudySummary(dep)
+  const [sessionDays, setSessionDays] = useState<string[]>([])
+  useEffect(() => { void allSessions().then(ss => setSessionDays(ss.map(s => dayKey(s.endedAt)))) }, [dep])
+  const days = new Set([
+    ...Object.entries(study?.byDay ?? {}).filter(([, s]) => s >= 60).map(([k]) => k),
+    ...sessionDays,
+  ])
+  return { study, streak: streaks(days) }
+}

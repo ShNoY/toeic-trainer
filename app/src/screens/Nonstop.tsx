@@ -5,10 +5,11 @@ import { Img } from '../components/Img'
 import { QuestionBlock } from '../components/QuestionBlock'
 import { putSession } from '../lib/db'
 import { type Library } from '../lib/library'
+import { isTalk, partLabel, readingMinutes, shortTitle, unitTitle } from '../lib/meta'
 import { mediaUrl } from '../lib/media'
 import { href, num } from '../lib/router'
 import { recordAnswer } from '../lib/srs'
-import type { Item, Label, SessionRecord } from '../lib/types'
+import type { Book, Item, Label, SessionRecord } from '../lib/types'
 import { Top } from './Practice'
 
 interface Props { lib: Library; params: URLSearchParams; reload: () => Promise<void> }
@@ -40,7 +41,7 @@ export function Nonstop({ lib, params, reload }: Props) {
   if (!book || test == null || !items.length) {
     return <><Top title="本番モード" /><div className="empty">対象の問題がありません。</div></>
   }
-  const label = `${book.title} TEST${test}${parts.length ? ` Part ${parts.join('・')}` : ''}`
+  const label = `${shortTitle(book)} ${unitTitle(book, test, false)}${parts.length ? ` ${parts.map(p => partLabel(book, p)).join('・')}` : ''}`
   const pick = (i: Item, no: number, l: Label) => setPicks(p => ({ ...p, [pk(i, no)]: l }))
 
   /**
@@ -90,14 +91,14 @@ export function Nonstop({ lib, params, reload }: Props) {
         <div className="card">
           <div className="stat" style={{ marginBottom: 14 }}>
             <div><span className="sub">問題数</span><b className="num">{nq}</b></div>
-            <div><span className="sub">{book.section === 'listening' ? '形式' : '制限時間'}</span><b>{book.section === 'listening' ? 'ノンストップ' : '75分'}</b></div>
+            <div><span className="sub">{book.section === 'listening' ? '形式' : '制限時間'}</span><b>{book.section === 'listening' ? 'ノンストップ' : `${readingMinutes(book)}分`}</b></div>
           </div>
           <p className="sub">
             {book.section === 'listening'
               ? '音声は止まらずに最後まで流れます。解答は最後にまとめて採点します。'
-              : '75分のタイマーで解きます。問題は自由に行き来できます。'}
+              : `${readingMinutes(book)}分のタイマーで解きます。問題は自由に行き来できます。`}
           </p>
-          {book.section === 'listening' && (
+          {book.section === 'listening' && items.some(isTalk) && (
             <p className="sub">Part 3/4 は、本番と同じく音声の合間に次のセットの設問を先読みできます。画面は自動でスリープしないようにします。</p>
           )}
           <button className="btn primary block" style={{ minHeight: 52, fontSize: 16 }} onClick={() => { setStartedAt(Date.now()); setState('running') }}>
@@ -109,8 +110,8 @@ export function Nonstop({ lib, params, reload }: Props) {
   }
 
   return book.section === 'listening'
-    ? <ListeningRun items={items} picks={picks} pick={pick} onFinish={finish} title={label} />
-    : <ReadingRun items={items} picks={picks} pick={pick} onFinish={finish} title={label} />
+    ? <ListeningRun book={book} items={items} picks={picks} pick={pick} onFinish={finish} title={label} />
+    : <ReadingRun book={book} items={items} picks={picks} pick={pick} onFinish={finish} title={label} />
 }
 
 function useWakeLock(on: boolean) {
@@ -126,6 +127,7 @@ function useWakeLock(on: boolean) {
 }
 
 interface RunProps {
+  book: Book
   items: Item[]
   picks: Picks
   pick: (i: Item, no: number, l: Label) => void
@@ -134,7 +136,7 @@ interface RunProps {
   title: string
 }
 
-function ListeningRun({ items, picks, pick, onFinish, title }: RunProps) {
+function ListeningRun({ book, items, picks, pick, onFinish, title }: RunProps) {
   const audio = useRef<HTMLAudioElement>(null)
   const [idx, setIdx] = useState(0)
   const [banner, setBanner] = useState<string | null>(null)
@@ -159,7 +161,7 @@ function ListeningRun({ items, picks, pick, onFinish, title }: RunProps) {
     const n = idx + 1
     if (n >= items.length) { onFinish(idx); return }
     if (items[n].part !== items[idx].part) {
-      setBanner(`Part ${items[n].part}`)
+      setBanner(partLabel(book, items[n].part) || title)
       setIdx(n)
       setTimeout(() => { setBanner(null); void playIdx(n) }, 3000)
     } else {
@@ -172,7 +174,7 @@ function ListeningRun({ items, picks, pick, onFinish, title }: RunProps) {
 
   const it = items[idx]
   const next = items[idx + 1]
-  const peek = next && next.part >= 3 && next.part === it.part
+  const peek = next && isTalk(next) && next.part === it.part
 
   return (
     <>
@@ -185,7 +187,7 @@ function ListeningRun({ items, picks, pick, onFinish, title }: RunProps) {
       ) : (
         <div className="card">
           <div className="row" style={{ marginBottom: 6 }}>
-            <span className="chip accent">Part {it.part}</span><b>{it.title}</b>
+            {partLabel(book, it.part) && <span className="chip accent">{partLabel(book, it.part)}</span>}<b>{it.title}</b>
             <span className="chip right num"><span className={paused ? '' : 'rec-dot'} style={{ background: 'var(--accent-2)' }} />{fmt(t)}</span>
           </div>
           {it.images.map(im => <div key={im} style={{ marginBottom: 10 }}><Img name={im} photo={it.section === 'listening'} /></div>)}
@@ -220,8 +222,8 @@ function ListeningRun({ items, picks, pick, onFinish, title }: RunProps) {
   )
 }
 
-function ReadingRun({ items, picks, pick, onFinish, title }: RunProps) {
-  const LIMIT = 75 * 60
+function ReadingRun({ book, items, picks, pick, onFinish, title }: RunProps) {
+  const LIMIT = readingMinutes(book) * 60
   const [idx, setIdx] = useState(0)
   const [left, setLeft] = useState(LIMIT)
   const [sheet, setSheet] = useState(false)
@@ -304,7 +306,7 @@ function NonstopResult({ lib, rec, items }: { lib: Library; rec: SessionRecord; 
         </div>
         <div className="stat">
           {Object.entries(rec.byPart).map(([p, v]) => (
-            <div key={p}><span className="sub">Part {p}</span><b>{v.correct}/{v.total}</b></div>
+            <div key={p}><span className="sub">{partLabel(lib.books.find(b => b.id === items[0]?.book), Number(p)) || '正解'}</span><b>{v.correct}/{v.total}</b></div>
           ))}
         </div>
       </div>

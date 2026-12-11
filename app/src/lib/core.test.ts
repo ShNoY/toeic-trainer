@@ -7,7 +7,8 @@ import { exportProgress, importProgress } from './backup'
 import { _resetDb, allItems, allQState, db, getMedia } from './db'
 import { importPack } from './importPack'
 import { INTERVALS, isDue, isNew, nextState, recordAnswer } from './srs'
-import type { Item, Pack } from './types'
+import { isMock, isSpoken, isTalk, partLabel, partName, unitTitle } from './meta'
+import type { Book, Item, Pack } from './types'
 
 const DAY = 86_400_000
 
@@ -145,5 +146,33 @@ describe('streaks', () => {
     expect(streaks(new Set(['2026-12-09', '2026-12-10']), now)).toEqual({ current: 2, best: 2, today: false })
     expect(streaks(new Set(['2026-12-01', '2026-12-02', '2026-12-03', '2026-12-04', '2026-12-09']), now).current).toBe(0)
     expect(streaks(new Set(['2026-11-30', '2026-12-01', '2026-12-02', '2026-12-09']), now).best).toBe(3)
+  })
+})
+
+describe('book layout', () => {
+  const toeic: Book = { id: 'b', title: 'TOEIC X', section: 'listening', tests: [{ test: 2, parts: [2] }] }
+  const drill: Book = { id: 'd', title: 'Part2 drill', section: 'listening', kind: 'drill', unitLabel: 'Day',
+    tests: [{ test: 3, parts: [2], name: '依頼・提案' }], partNames: { 2: '応答問題' }, partFormat: '{name}' }
+
+  it('falls back to the TOEIC layout for packs without layout fields', () => {
+    expect(isMock(toeic)).toBe(true)
+    expect(unitTitle(toeic, 2)).toBe('TEST 2')
+    expect(partLabel(toeic, 2)).toBe('Part 2')
+    expect(partName(toeic, 2)).toBe('応答')
+    expect(isSpoken({ ...item('x', [1]), part: 2 })).toBe(true)
+    expect(isTalk(item('x', [1]))).toBe(true)
+  })
+
+  it('uses the book’s own units and part names', () => {
+    expect(isMock(drill)).toBe(false)
+    expect(unitTitle(drill, 3)).toBe('Day 3 依頼・提案')
+    expect(unitTitle(drill, 3, false)).toBe('Day 3')
+    expect(partLabel(drill, 2)).toBe('応答問題')
+    expect(partLabel(drill, 0)).toBe('')
+  })
+
+  it('lets an item override how it is presented', () => {
+    expect(isSpoken({ ...item('x', [1]), part: 7, section: 'reading', spoken: true })).toBe(true)
+    expect(isTalk({ ...item('x', [1]), talk: false })).toBe(false)
   })
 })

@@ -2,9 +2,10 @@ import { Icon, Ring } from '../components/Icons'
 import { useEffect, useState } from 'react'
 import { allSessions } from '../lib/db'
 import { exportProgress, importProgress, type Backup } from '../lib/backup'
-import { PART_NAMES, type Library } from '../lib/library'
+import { bookOf, type Library } from '../lib/library'
+import { partLabel, partName } from '../lib/meta'
 import { href } from '../lib/router'
-import { dayKey, fmtDuration, streaks, useStudySummary } from '../lib/studyTime'
+import { dayKey, fmtDuration, useStreak } from '../lib/studyTime'
 import { qkey, type SessionRecord } from '../lib/types'
 
 const MODE: Record<string, string> = { practice: '練習', review: '復習', nonstop: '本番' }
@@ -12,23 +13,21 @@ const MODE: Record<string, string> = { practice: '練習', review: '復習', non
 export function Records({ lib, reload }: { lib: Library; reload: () => Promise<void> }) {
   const [sessions, setSessions] = useState<SessionRecord[]>([])
   const [msg, setMsg] = useState<string>()
-  const study = useStudySummary(lib)
+  const { study, streak } = useStreak(lib)
   useEffect(() => { void allSessions().then(setSessions) }, [lib])
-  // a day counts once there is a minute of study or a finished session
-  const studied = new Set([
-    ...Object.entries(study?.byDay ?? {}).filter(([, s]) => s >= 60).map(([k]) => k),
-    ...sessions.map(s => dayKey(s.endedAt)),
-  ])
-  const streak = streaks(studied)
 
   // accuracy by part over every question's latest answer
-  const parts = new Map<number, { seen: number; ok: number; total: number }>()
+  // TOEIC parts are pooled across books; a book with its own part names keeps its own rows
+  const parts = new Map<string, { seen: number; ok: number; total: number; label: string; name: string; order: number }>()
   for (const i of lib.items) for (const q of i.questions) {
-    const r = parts.get(i.part) ?? { seen: 0, ok: 0, total: 0 }
+    const b = bookOf(lib, i)
+    const k = b?.partNames ? `${i.book}|${i.part}` : `|${i.part}`
+    const r = parts.get(k) ?? { seen: 0, ok: 0, total: 0, label: partLabel(b, i.part) || b?.title || '', name: partName(b, i.part),
+                                order: (b?.partNames ? 100 : 0) + i.part }
     const s = lib.qs.get(qkey(i.id, q.no))
     r.total++
     if (s?.seen) { r.seen++; if (s.lastCorrect) r.ok++ }
-    parts.set(i.part, r)
+    parts.set(k, r)
   }
   const memos = lib.items.filter(i => lib.notes.get(i.id)?.memo)
   const flagged = lib.items.filter(i => lib.notes.get(i.id)?.flagged)
@@ -75,15 +74,15 @@ export function Records({ lib, reload }: { lib: Library; reload: () => Promise<v
       </div>
 
       <div className="card">
-        <h2>Part別の正答率</h2>
+        <h2>パート別の正答率</h2>
         <div className="part-grid">
-          {[...parts.entries()].sort((a, b) => a[0] - b[0]).map(([p, r]) => (
+          {[...parts.entries()].sort((a, b) => a[1].order - b[1].order).map(([p, r]) => (
             <div key={p} className="part-cell">
               <Ring ok={r.total ? r.ok / r.total : 0} ng={r.total ? (r.seen - r.ok) / r.total : 0} size={48}
                     label={r.seen ? Math.round((r.ok / r.seen) * 100) : '–'} />
               <div className="grow">
-                <div className="pn">Part {p}</div>
-                <div className="ns">{PART_NAMES[p]}</div><div className="ns num faint">{r.seen}/{r.total}問</div>
+                <div className="pn">{r.label}</div>
+                {r.name !== r.label && <div className="ns">{r.name}</div>}<div className="ns num faint">{r.seen}/{r.total}問</div>
               </div>
             </div>
           ))}

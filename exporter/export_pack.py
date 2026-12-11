@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Export the TOEIC decks from the Anki collection into a pack the app imports.
 
-    python3 export_pack.py --out ~/Desktop/toeic-pack.zip
+    python3 export_pack.py --out ~/Desktop/toeic-pack.zip [--books books.json]
 
 Reads the collection directly (a copy, with its -wal file, so a running Anki is
 not disturbed), so the pack carries every correction that was applied inside
@@ -17,12 +17,29 @@ from bs4 import BeautifulSoup
 
 PROFILE = os.path.expanduser("~/Library/Application Support/Anki2/User 1")
 
-# notetype name -> (book id, book title, section)
-BOOKS = {
-    "TOEIC Listening (quiz)": ("seisen-l3", "TOEIC精選模試リスニング3", "listening"),
-    "TOEIC Reading (quiz)":   ("seisen-r",  "TOEIC精選模試リーディング",  "reading"),
-}
-TITLE_RE = re.compile(r'TEST\s*(\d+)\s+Part\s*(\d)\s+Q(\d+)(?:-(\d+))?')
+BOOKS_JSON = os.path.join(os.path.dirname(os.path.abspath(__file__)), "books.json")
+
+# A note's Title names its unit, part and question numbers. The default reads
+# the toeic-anki skill's titles ('TEST3 Part2 Q12', 'TEST3 Part3 Q32-34'); a
+# book can bring its own pattern with the same named groups. Without a <part>
+# group the book's "part" setting is used (0 = the book has no parts).
+DEFAULT_PATTERN = r'TEST\s*(?P<unit>\d+)\s+Part\s*(?P<part>\d)\s+Q(?P<first>\d+)(?:-(?P<last>\d+))?'
+
+# book settings copied into the pack as they are (see the app's Book type)
+BOOK_FIELDS = ("kind", "unitLabel", "partNames", "partFormat", "timeLimit")
+
+
+def load_books(path):
+    with open(path, encoding="utf-8") as f:
+        books = json.load(f)["books"]
+    for b in books:
+        for k in ("notetype", "id", "title", "section"):
+            if k not in b:
+                raise SystemExit(f"{path}: a book is missing '{k}': {b}")
+        if b["section"] not in ("listening", "reading"):
+            raise SystemExit(f"{path}: {b['id']}: section must be listening or reading")
+        b["_re"] = re.compile(b.get("titlePattern", DEFAULT_PATTERN))
+    return books
 
 
 def collection_copy(profile):
@@ -168,7 +185,9 @@ def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--out", required=True, help="the .zip to write")
     ap.add_argument("--profile", default=PROFILE)
+    ap.add_argument("--books", default=BOOKS_JSON, help="which notes make which book")
     a = ap.parse_args()
+    BOOKS = load_books(a.books)
 
     col = collection_copy(a.profile)
     con = sqlite3.connect(col)
@@ -176,22 +195,34 @@ def main():
     nts = dict(con.execute("select name, id from notetypes"))
 
     items, problems, media = [], [], set()
-    for nt_name, (book, book_title, section) in BOOKS.items():
+    decks = dict(con.execute("select id, name from decks"))
+    for bk in BOOKS:
+        book, section, nt_name = bk["id"], bk["section"], bk["notetype"]
         mid = nts.get(nt_name)
         if mid is None:
             problems.append(f"notetype missing: {nt_name}")
             continue
         names = [r[0] for r in con.execute(
             "select name from fields where ntid=? order by ord", (mid,))]
-        for nid, guid, flds, flags in con.execute(
-                "select id, guid, flds, (select max(flags) from cards c where c.nid=n.id) "
+        # one notetype can hold several books: "deck" keeps only notes whose
+        # cards sit in that deck or below it (Anki stores '::' as \x1f)
+        deck = bk.get("deck")
+        for nid, guid, flds, did in con.execute(
+                "select id, guid, flds, (select min(did) from cards c where c.nid=n.id) "
                 "from notes n where mid=?", (mid,)):
+            if deck:
+                dn = decks.get(did, "").replace("\x1f", "::")
+                if dn != deck and not dn.startswith(deck + "::"):
+                    continue
             f = dict(zip(names, flds.split("\x1f")))
-            m = TITLE_RE.search(f["Title"])
+            m = bk["_re"].search(f["Title"])
             if not m:
                 problems.append(f"unparsed title: {f['Title']}")
                 continue
-            test, part = int(m.group(1)), int(m.group(2))
+            g = m.groupdict()
+            test = int(g["unit"])
+            part = int(g["part"]) if g.get("part") else int(bk.get("part", 0))
+            first, last = g["first"], g.get("last")
             try:
                 keys = json.loads(f.get("Keys") or "[]")
                 d = parse_note(f["Front"], f["Back"], keys, part)
@@ -202,35 +233,45 @@ def main():
             for q in d["questions"]:
                 if q["answer"] not in ("A", "B", "C", "D"):
                     problems.append(f"{f['Title']} Q{q['no']}: no answer")
-                if len(q["choices"]) < (3 if part == 2 else 4) and part != 1:
+                if len(q["choices"]) < bk.get("minChoices", 3 if part == 2 else 4) and part != 1:
                     problems.append(f"{f['Title']} Q{q['no']}: {len(q['choices'])} choices")
             item = {
-                "id": f"{book}/T{test}/P{part}/Q{m.group(3)}" + (f"-{m.group(4)}" if m.group(4) else ""),
+                "id": f"{book}/T{test}/P{part}/Q{first}" + (f"-{last}" if last else ""),
                 "book": book, "section": section, "test": test, "part": part,
-                "title": f["Title"], "first": int(m.group(3)),
+                "title": f["Title"], "first": int(first),
                 "audio": audio, "prep": d["prep"], "images": d["images"],
                 "questions": d["questions"], "script": d["script"],
                 "translation": d["translation"], "vocab": d["vocab"],
                 "anki": {"noteId": nid, "guid": guid},
             }
+            # parts whose choices are only heard / that are a talk with spoken
+            # questions, when the TOEIC defaults (1–2 / 3–4) don't fit the book
+            for key, field in (("spokenParts", "spoken"), ("talkParts", "talk")):
+                if key in bk:
+                    item[field] = part in bk[key]
             media.update(audio); media.update(d["images"])
             items.append(item)
 
     items.sort(key=lambda i: (i["book"], i["test"], i["first"]))
     books = []
-    for nt_name, (book, title, section) in BOOKS.items():
+    for bk in BOOKS:
+        book = bk["id"]
         tests = sorted({i["test"] for i in items if i["book"] == book})
-        books.append({
-            "id": book, "title": title, "section": section,
+        units = bk.get("units", {})
+        out = {
+            "id": book, "title": bk["title"], "section": bk["section"],
             "tests": [{"test": t, "parts": sorted({i["part"] for i in items
-                                                   if i["book"] == book and i["test"] == t})}
-                      for t in tests]})
+                                                   if i["book"] == book and i["test"] == t}),
+                       **({"name": units[str(t)]} if str(t) in units else {})}
+                      for t in tests]}
+        out.update({k: bk[k] for k in BOOK_FIELDS if k in bk})
+        books.append(out)
 
     missing = sorted(m for m in media if not os.path.exists(os.path.join(media_dir, m)))
     for m in missing:
         problems.append(f"media missing: {m}")
 
-    pack = {"format": "toeic-pack/1",
+    pack = {"format": "toeic-pack/2",
             "exportedAt": datetime.datetime.now().isoformat(timespec="seconds"),
             "books": books, "items": items}
     out = os.path.expanduser(a.out)
@@ -244,7 +285,8 @@ def main():
     print(f"{len(items)} items / {nq} questions / {len(media) - len(missing)} media -> {out}"
           f" ({os.path.getsize(out) / 1e6:.0f} MB)")
     for b in books:
-        print(f"  {b['title']}: " + ", ".join(f"TEST{t['test']} P{''.join(map(str, t['parts']))}"
+        ul = b.get("unitLabel", "TEST")
+        print(f"  {b['title']}: " + ", ".join(f"{ul}{t['test']} P{''.join(map(str, t['parts']))}"
                                           for t in b["tests"]))
     if problems:
         print(f"\n{len(problems)} problems:")

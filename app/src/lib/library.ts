@@ -2,6 +2,7 @@
 // few hundred KB; holding them is far simpler than querying per screen.
 import { useCallback, useEffect, useState } from 'react'
 import { allBooks, allItems, allNotes, allQState } from './db'
+import { partLabel, shortTitle, unitTitle } from './meta'
 import type { Book, Item, ItemNote, QState } from './types'
 
 export interface Library {
@@ -36,10 +37,9 @@ export function inScope(i: Item, s: Scope) {
 
 export function scopeLabel(lib: Library, s: Scope) {
   const b = lib.books.find(x => x.id === s.book)
-  return [b?.title ?? 'すべて', s.test != null ? `TEST${s.test}` : '', s.part != null ? `Part ${s.part}` : '']
+  return [b ? shortTitle(b) : 'すべて', s.test != null ? unitTitle(b, s.test, false) : '',
+          s.part != null ? partLabel(b, s.part) : '']
     .filter(Boolean).join(' / ')
 }
 
-export const PART_NAMES: Record<number, string> = {
-  1: '写真描写', 2: '応答', 3: '会話', 4: '説明文', 5: '短文穴埋め', 6: '長文穴埋め', 7: '読解',
-}
+export const bookOf = (lib: Library, i: Item) => lib.books.find(b => b.id === i.book)

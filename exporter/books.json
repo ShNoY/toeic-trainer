@@ -1,0 +1,13 @@
+{
+  "_doc": "Which Anki notes become which book in the pack. See README「別の本を追加する」.",
+  "books": [
+    {
+      "notetype": "TOEIC Listening (quiz)",
+      "id": "seisen-l3", "title": "TOEIC精選模試リスニング3", "section": "listening"
+    },
+    {
+      "notetype": "TOEIC Reading (quiz)",
+      "id": "seisen-r", "title": "TOEIC精選模試リーディング", "section": "reading"
+    }
+  ]
+}

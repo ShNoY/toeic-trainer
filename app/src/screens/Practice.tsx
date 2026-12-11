@@ -5,7 +5,8 @@ import { Img } from '../components/Img'
 import { ItemExtras } from '../components/ItemExtras'
 import { QuestionBlock } from '../components/QuestionBlock'
 import { putSession } from '../lib/db'
-import { inScope, scopeLabel, type Library, type Scope } from '../lib/library'
+import { bookOf, inScope, scopeLabel, type Library, type Scope } from '../lib/library'
+import { isTalk, partLabel } from '../lib/meta'
 import { href, num } from '../lib/router'
 import { everWrong, isDue, isNew, recordAnswer } from '../lib/srs'
 import type { Item, Label, SessionRecord } from '../lib/types'
@@ -65,7 +66,7 @@ export function Practice({ lib, params, reload }: Props) {
   const top = useRef<HTMLDivElement>(null)
 
   const item = queue[idx]
-  const hasPrep = Boolean(item && item.section === 'listening' && item.part >= 3 && (item.prep ?? 0) > 0)
+  const hasPrep = Boolean(item && isTalk(item) && (item.prep ?? 0) > 0)
 
   useEffect(() => {
     setPicks({}); setRevealed(false)
@@ -149,7 +150,7 @@ export function Practice({ lib, params, reload }: Props) {
       <div className="card">
         <div className="row" style={{ marginBottom: 12 }}>
           <span className={`chip ${mode === 'review' ? 'ng' : 'accent'}`}>{mode === 'review' ? '復習' : FILTER_NAMES[filter]}</span>
-          <span className="chip">Part {item.part}</span>
+          {partLabel(bookOf(lib, item), item.part) && <span className="chip">{partLabel(bookOf(lib, item), item.part)}</span>}
         </div>
         {item.images.map(im => <div key={im} style={{ marginBottom: 10 }}><Img name={im} photo={item.section === 'listening'} /></div>)}
         {item.section === 'listening' && item.audio[0] && (
@@ -233,7 +234,7 @@ export function Summary({ lib, log, label }: { lib: Library; log: SessionRecord[
         <div className="stat">
           {parts.map(p => {
             const r = log.filter(a => lib.byId.get(a.itemId)?.part === p)
-            return <div key={p}><span className="sub">Part {p}</span><b>{r.filter(a => a.correct).length}/{r.length}</b></div>
+            return <div key={p}><span className="sub">{partLabel(lib.books.find(b => b.id === lib.byId.get(log[0]?.itemId)?.book), p) || '正解'}</span><b>{r.filter(a => a.correct).length}/{r.length}</b></div>
           })}
         </div>
       </div>

@@ -1,0 +1,87 @@
+// A "set" is what the user picks to study: one unit's part (TEST 1 Part 3,
+// Day 4). Home, Library and the set page all work from this flat list, so
+// any set is one tap from Home or Library instead of book → TEST → Part.
+import type { Library, Scope } from './library'
+import { isNew, isDue, everWrong } from './srs'
+import { qkey, type Book, type Item } from './types'
+import { partLabel, partName, shortTitle, unitIsSet, unitTitle } from './meta'
+import type { Filter } from '../screens/Practice'
+
+export interface StudySet {
+  key: string
+  book: Book
+  test: number
+  part: number
+  items: Item[]
+}
+
+export interface SetStats {
+  total: number
+  seen: number
+  ok: number
+  ng: number
+  newItems: number
+  due: number
+  wrong: number
+  flagged: number
+  /** epoch ms of the latest answer in the set; 0 = never studied */
+  lastAt: number
+}
+
+export function allSets(lib: Library): StudySet[] {
+  const out: StudySet[] = []
+  for (const b of lib.books) for (const t of b.tests) for (const p of t.parts) {
+    const items = lib.items.filter(i => i.book === b.id && i.test === t.test && i.part === p)
+    if (items.length) out.push({ key: `${b.id}|${t.test}|${p}`, book: b, test: t.test, part: p, items })
+  }
+  return out
+}
+
+export function stats(lib: Library, items: Item[]): SetStats {
+  const s: SetStats = { total: 0, seen: 0, ok: 0, ng: 0, newItems: 0, due: 0, wrong: 0, flagged: 0, lastAt: 0 }
+  for (const i of items) {
+    for (const q of i.questions) {
+      s.total++
+      const st = lib.qs.get(qkey(i.id, q.no))
+      if (st?.seen) {
+        s.seen++
+        if (st.lastCorrect) s.ok++; else s.ng++
+        if (st.lastAt > s.lastAt) s.lastAt = st.lastAt
+      }
+    }
+    if (isNew(i, lib.qs)) s.newItems++
+    if (isDue(i, lib.qs)) s.due++
+    if (everWrong(i, lib.qs)) s.wrong++
+    if (lib.notes.get(i.id)?.flagged) s.flagged++
+  }
+  return s
+}
+
+/** What 続ける should do: reviews first, then new sets, then mistakes, then everything again. */
+export function nextFilter(s: SetStats): Filter {
+  return s.due ? 'due' : s.newItems ? 'new' : s.wrong ? 'wrong' : 'all'
+}
+
+export const scopeOf = (s: StudySet): Scope => ({ book: s.book.id, test: s.test, part: s.part })
+
+/** 'TEST 1 ・ Part 3' / 'Day 3 依頼・提案' */
+export function setTitle(s: StudySet) {
+  const pl = partLabel(s.book, s.part)
+  if (unitIsSet(s.book)) return unitTitle(s.book, s.test)
+  return pl && s.book.tests.length > 1 ? `${unitTitle(s.book, s.test)} ・ ${pl}` : pl || unitTitle(s.book, s.test)
+}
+
+/** the line under a set's title: '会話 ・ 精選模試リスニング3' */
+export function setSub(s: StudySet) {
+  const pn = partName(s.book, s.part)
+  return [unitIsSet(s.book) || pn !== partLabel(s.book, s.part) ? pn : '', shortTitle(s.book)].filter(Boolean).join(' ・ ')
+}
+
+/** Sets with any answer, most recent first. */
+export function recentSets(lib: Library, limit = 8) {
+  return allSets(lib)
+    .map(s => ({ set: s, st: stats(lib, s.items) }))
+    .filter(x => x.st.lastAt > 0)
+    .sort((a, b) => b.st.lastAt - a.st.lastAt)
+    .slice(0, limit)
+}

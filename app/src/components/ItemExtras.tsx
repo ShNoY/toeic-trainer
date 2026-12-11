@@ -1,3 +1,4 @@
+import { isSpoken, isTalk } from '../lib/meta'
 import { Icon } from './Icons'
 import { useEffect, useState } from 'react'
 import { getNote, putNote } from '../lib/db'
@@ -46,7 +47,7 @@ export function ItemExtras({ item, onChange }: { item: Item; onChange?: () => vo
   }
 
   // Part 1/2 have no separate script: the spoken text is the stem and choices
-  const spoken = item.section === 'listening' && item.part <= 2
+  const spoken = isSpoken(item)
   const p12 = spoken
     ? item.questions.flatMap(q => [q.stem, ...q.choices.map(c => `(${c.label}) ${c.text}`)]).filter(Boolean).join('\n')
     : ''
@@ -54,7 +55,7 @@ export function ItemExtras({ item, onChange }: { item: Item; onChange?: () => vo
   return (
     <>
       {(item.script || p12) && (
-        <details className="sec" open={item.part >= 3}>
+        <details className="sec" open={isTalk(item)}>
           <summary>スクリプト</summary>
           {item.script ? <Script text={item.script} /> : <div className="script">{p12}</div>}
         </details>

@@ -1,4 +1,5 @@
 import { Icon } from './Icons'
+import { isSpoken } from '../lib/meta'
 import type { Item, Label, Question } from '../lib/types'
 
 interface Props {
@@ -17,7 +18,7 @@ interface Props {
  * question is spoken too. Everything comes back once the answer is revealed.
  */
 export function QuestionBlock({ item, q, choice, onPick, reveal, explain = true }: Props) {
-  const spoken = item.section === 'listening' && item.part <= 2
+  const spoken = isSpoken(item)
   const lettersOnly = spoken && !reveal
   const showStem = reveal ? Boolean(q.stem) : !spoken && Boolean(q.stem)
   const correct = choice === q.answer
