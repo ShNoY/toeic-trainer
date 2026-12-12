@@ -67,6 +67,7 @@ export async function getNote(itemId: string): Promise<ItemNote> {
 
 export async function putNote(n: ItemNote) {
   await (await db()).put('notes', { ...n, updatedAt: Date.now() })
+  markChanged(true)
 }
 
 export async function getMedia(name: string): Promise<Blob | undefined> {
@@ -75,12 +76,18 @@ export async function getMedia(name: string): Promise<Blob | undefined> {
 
 export async function putSession(s: SessionRecord) {
   await (await db()).put('sessions', s)
+  markChanged(true)
 }
 
 export async function allSessions(): Promise<SessionRecord[]> {
   const rows = await (await db()).getAll('sessions')
   return rows.sort((a, b) => b.endedAt - a.endedAt)
 }
+
+/** Fired whenever learning data changes locally (answers, sessions, notes), so sync can follow. */
+export const localChanges = new EventTarget()
+export const markChanged = (urgent = false) =>
+  localChanges.dispatchEvent(new CustomEvent('change', { detail: { urgent } }))
 
 export async function getMeta<T>(key: string): Promise<T | undefined> {
   return (await (await db()).get('meta', key)) as T | undefined

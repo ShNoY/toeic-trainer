@@ -1,4 +1,4 @@
-import { db } from './db'
+import { db, markChanged } from './db'
 import { qkey, type Item, type Label, type Mode, type QState } from './types'
 
 const DAY = 86_400_000
@@ -55,6 +55,7 @@ export async function recordAnswer(item: Item, qno: number, choice: Label | null
   const qs = tx.objectStore('qstate')
   await qs.put(nextState(await qs.get(qkey(item.id, qno)), item.id, qno, correct, now))
   await tx.done
+  markChanged()
   return correct
 }
 

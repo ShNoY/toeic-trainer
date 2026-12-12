@@ -1,4 +1,5 @@
 import { Icon, Ring } from '../components/Icons'
+import { SyncCard } from '../components/SyncCard'
 import { useEffect, useState } from 'react'
 import { allSessions } from '../lib/db'
 import { exportProgress, importProgress, type Backup } from '../lib/backup'
@@ -73,6 +74,8 @@ export function Records({ lib, reload }: { lib: Library; reload: () => Promise<v
         <p className="faint" style={{ fontSize: 11, margin: '10px 0 0' }}>練習・本番・シャドーイング・解説の画面を開いている時間（3分以上操作がなく音声も止まっているときは数えません）。</p>
       </div>
 
+      <SyncCard onPulled={reload} />
+
       <div className="card">
         <h2>パート別の正答率</h2>
         <div className="part-grid">
@@ -132,7 +135,7 @@ export function Records({ lib, reload }: { lib: Library; reload: () => Promise<v
       <div className="card">
         <h2>進捗のバックアップ</h2>
         <p className="sub" style={{ marginTop: 0 }}>
-          解答履歴は端末ごとに保存されます。PCとスマホで続きをやるときは、書き出したファイルをもう一方で取り込んでください（重複は自動で除かれます）。
+          解答履歴をファイルに書き出して、別の端末で取り込めます（重複は自動で除かれます）。自動同期を使わないときや、念のための保存に。
         </p>
         <div className="row">
           <button className="btn small" onClick={() => void download()}><Icon name="download" size={16} />書き出す</button>

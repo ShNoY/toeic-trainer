@@ -2,6 +2,7 @@ import { useEffect } from 'react'
 import { Icon, type IconName } from './components/Icons'
 import { useStudyTracker } from './lib/studyTime'
 import { useLibrary } from './lib/library'
+import { useAutoSync } from './lib/sync'
 import { useRoute } from './lib/router'
 import { Home } from './screens/Home'
 import { Import } from './screens/Import'
@@ -25,6 +26,7 @@ export default function App() {
   const studying = path === '/practice' || path === '/nonstop' || path === '/item' || (path === '/shadow' && params.has('id'))
   useStudyTracker(studying)
   const { lib, reload } = useLibrary()
+  useAutoSync(reload)
   if (!lib) return <div className="empty">読み込み中…</div>
 
   // a session screen is remounted per URL so its queue is fixed at start

@@ -286,7 +286,7 @@ details.sec[open] summary { margin-bottom: 8px; }
 .stat > div { background: var(--raised); border: 1px solid var(--line); border-radius: 14px; padding: 10px 12px; }
 .stat b { display: block; font-size: 20px; font-weight: 800; letter-spacing: -0.01em; }
 
-textarea, input[type=text], input[type=url], select {
+textarea, input[type=text], input[type=url], input[type=password], select {
   font: inherit; width: 100%; border: 1px solid var(--line-2); border-radius: 14px; padding: 11px 13px;
   background: var(--raised); color: var(--ink); outline: none; }
 textarea:focus { border-color: var(--accent); }
@@ -430,3 +430,5 @@ textarea::placeholder { color: var(--faint); }
                 display: grid; place-items: center; cursor: pointer; color: var(--ink); box-shadow: var(--shadow); }
 .pager .arrow:disabled { opacity: 0.3; cursor: default; }
 @media (hover: none) { .pager .arrow { display: none; } }
+.steps { margin: 0 0 12px; padding-left: 20px; display: grid; gap: 4px; }
+.steps a { color: var(--accent); font-weight: 700; }

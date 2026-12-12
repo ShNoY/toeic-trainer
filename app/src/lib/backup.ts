@@ -48,19 +48,24 @@ export async function importProgress(b: Backup) {
     await at.add(rest as Attempt)
     added++
   }
+  let changed = added
   const qs = tx.objectStore('qstate')
   for (const s of b.qstate) {
     const cur = await qs.get(s.key)
-    if (!cur || cur.lastAt < s.lastAt) await qs.put(s)
+    if (!cur || cur.lastAt < s.lastAt) { await qs.put(s); changed++ }
   }
   const ns = tx.objectStore('notes')
   for (const n of b.notes) {
     const cur = await ns.get(n.itemId)
-    if (!cur || cur.updatedAt < n.updatedAt) await ns.put(n)
+    if (!cur || cur.updatedAt < n.updatedAt) { await ns.put(n); changed++ }
   }
   const ss = tx.objectStore('sessions')
-  for (const s of b.sessions) if (!(await ss.get(s.id))) await ss.put(s)
+  for (const s of b.sessions) if (!(await ss.get(s.id))) { await ss.put(s); changed++ }
   await tx.done
-  if (b.studyTime) await setMeta('studyTime', mergeStudyTime(await loadStudyTime(), b.studyTime))
-  return { attempts: added }
+  if (b.studyTime) {
+    const mine = await loadStudyTime()
+    const merged = mergeStudyTime(mine, b.studyTime)
+    if (JSON.stringify(merged) !== JSON.stringify(mine)) { await setMeta('studyTime', merged); changed++ }
+  }
+  return { attempts: added, changed }
 }
