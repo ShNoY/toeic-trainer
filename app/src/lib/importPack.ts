@@ -1,5 +1,5 @@
 import { Unzip, UnzipInflate } from 'fflate'
-import { db } from './db'
+import { addPending, db, markChanged } from './db'
 import type { Pack } from './types'
 
 export interface ImportProgress {
@@ -29,6 +29,7 @@ export async function importPack(stream: ReadableStream<Uint8Array>, total: numb
   const d = await db()
   let pack: Pack | null = null
   let media = 0
+  const names: string[] = []
   let bytes = 0
   const writes: Promise<unknown>[] = []
   let failure: unknown = null
@@ -49,6 +50,7 @@ export async function importPack(stream: ReadableStream<Uint8Array>, total: numb
       } else if (file.name.startsWith('media/') && !file.name.endsWith('/')) {
         const name = file.name.slice('media/'.length)
         const blob = new Blob(chunks as BlobPart[], { type: mimeOf(name) })
+        names.push(name)
         writes.push(d.put('media', blob, name).then(() => { media += 1 }))
       }
     }
@@ -76,6 +78,9 @@ export async function importPack(stream: ReadableStream<Uint8Array>, total: numb
   for (const b of p.books) await tx.objectStore('books').put(b)
   for (const it of p.items) await tx.objectStore('items').put(it)
   await tx.done
+  // hand the new content to sync, which uploads whatever the repository lacks
+  await addPending([...p.books.map(b => `books/${b.id}.json`), ...names.map(n => `media/${n}`)])
+  markChanged(true)
   onProgress?.({ bytes, total, files: media, phase: 'done' })
   return {
     books: p.books.length,
@@ -95,7 +100,7 @@ export async function importUrl(url: string, onProgress?: (p: ImportProgress) =>
   return importPack(r.body, Number(r.headers.get('content-length') ?? 0), onProgress)
 }
 
-function mimeOf(name: string) {
+export function mimeOf(name: string) {
   const ext = name.split('.').pop()?.toLowerCase()
   return ({ mp3: 'audio/mpeg', m4a: 'audio/mp4', png: 'image/png', jpg: 'image/jpeg',
             jpeg: 'image/jpeg', gif: 'image/gif', webp: 'image/webp' } as Record<string, string>)[ext ?? '']

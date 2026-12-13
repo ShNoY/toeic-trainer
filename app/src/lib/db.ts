@@ -96,3 +96,9 @@ export async function getMeta<T>(key: string): Promise<T | undefined> {
 export async function setMeta(key: string, value: unknown) {
   await (await db()).put('meta', value, key)
 }
+
+/** Remember repository paths to upload on the next sync (a pack imported on this device). */
+export async function addPending(paths: string[]) {
+  const cur = (await getMeta<string[]>('syncPending')) ?? []
+  await setMeta('syncPending', [...new Set([...cur, ...paths])])
+}
