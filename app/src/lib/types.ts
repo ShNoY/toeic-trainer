@@ -118,6 +118,8 @@ export interface ItemNote {
   itemId: string
   flagged: boolean
   memo: string
+  /** shadowing self-rating: 0/undefined = not yet, 1 練習中, 2 ほぼ言える, 3 スラスラ */
+  shadow?: number
   updatedAt: number
 }
 

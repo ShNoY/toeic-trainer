@@ -432,3 +432,17 @@ textarea::placeholder { color: var(--faint); }
 @media (hover: none) { .pager .arrow { display: none; } }
 .steps { margin: 0 0 12px; padding-left: 20px; display: grid; gap: 4px; }
 .steps a { color: var(--accent); font-weight: 700; }
+
+/* records: per-book progress */
+.book-prog .bp-head { display: flex; align-items: center; gap: 12px; margin-bottom: 4px; }
+.book-prog .bp-head .grow { display: flex; flex-direction: column; }
+.book-prog .bp-head b { font-size: 15px; }
+.bp-sec { padding-top: 14px; margin-top: 12px; border-top: 1px solid var(--line, #eceef5); }
+.bp-row { display: flex; justify-content: space-between; align-items: baseline; margin-bottom: 6px; font-size: 13px; font-weight: 700; color: var(--sub); }
+.bp-row b { font-size: 20px; color: var(--ink); }
+.bp-row small { font-size: 12px; margin-left: 1px; color: var(--sub); }
+.bp-sec .sub { margin-top: 6px; font-size: 12px; }
+.bar .y, .legend i.y { background: #f5c242; }
+.pill.lv1 { background: #fff1e4; color: #c96a12; }
+.pill.lv2 { background: #fff6d8; color: #9a7200; }
+.pill.lv3 { background: #e2f6ee; color: #0f8a5f; }

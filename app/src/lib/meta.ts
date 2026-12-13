@@ -47,3 +47,9 @@ export const readingMinutes = (b: Book | undefined) => b?.timeLimit ?? 75
 
 /** a book's title without the 'TOEIC' prefix every one of them carries */
 export const shortTitle = (b: Book | undefined) => (b?.title ?? '').replace(/^TOEIC\s*/, '')
+
+/** worth shadowing: listening audio longer than a photo's four lines */
+export const isShadowable = (i: Item) => i.section === 'listening' && i.audio.length > 0 && (isTalk(i) || i.part !== 1)
+
+/** shadowing self-ratings, index = ItemNote.shadow */
+export const SHADOW_LEVELS = ['未着手', '練習中', 'ほぼ言える', 'スラスラ']

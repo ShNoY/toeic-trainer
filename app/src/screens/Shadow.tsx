@@ -4,29 +4,29 @@ import { fmt } from '../components/AudioPlayer'
 import { Script } from '../components/ItemExtras'
 import { segment, type Segmentation } from '../lib/audio'
 import { type Library } from '../lib/library'
-import { isTalk, partLabel, shortTitle, unitTitle } from '../lib/meta'
+import { isShadowable, isTalk, partLabel, SHADOW_LEVELS, shortTitle, unitTitle } from '../lib/meta'
+import { getNote, putNote } from '../lib/db'
 import { useMediaUrl } from '../lib/media'
 import { href, num } from '../lib/router'
 import type { Item } from '../lib/types'
 import { Top } from './Practice'
 
-interface Props { lib: Library; params: URLSearchParams }
+interface Props { lib: Library; params: URLSearchParams; reload: () => Promise<void> }
 
 const RATES = [0.6, 0.75, 0.85, 1, 1.1, 1.25]
 
-export function Shadow({ lib, params }: Props) {
+export function Shadow({ lib, params, reload }: Props) {
   const id = params.get('id')
   const item = id ? lib.byId.get(id) : undefined
-  if (!item) return <ShadowList lib={lib} params={params} />
-  return <ShadowItem key={item.id} item={item} lib={lib} />
+  if (!item) return <ShadowList lib={lib} params={params} reload={reload} />
+  return <ShadowItem key={item.id} item={item} lib={lib} reload={reload} />
 }
 
 function ShadowList({ lib, params }: Props) {
   const test = num(params, 'test')
   const bookId = params.get('book')
   const audible = lib.items.filter(i => i.section === 'listening' && i.audio.length && (!bookId || i.book === bookId))
-  // the parts worth shadowing: talks, plus anything longer than a photo's four lines
-  const parts = [...new Set(audible.filter(i => isTalk(i) || i.part !== 1).map(i => i.part))].sort((a, b) => a - b)
+  const parts = [...new Set(audible.filter(isShadowable).map(i => i.part))].sort((a, b) => a - b)
   const [part, setPart] = useState(num(params, 'part') ?? (parts.includes(3) ? 3 : parts[0]))
   const [flagOnly, setFlagOnly] = useState(false)
   const book0 = lib.books.find(b => b.id === (bookId ?? audible[0]?.book))
@@ -59,6 +59,7 @@ function ShadowList({ lib, params }: Props) {
                   <Icon name="headphones" size={16} className="faint" />
                   <span className="grow">{i.title.replace(/^(TEST|Day|Unit)\s*\d+ /, '')}</span>
                   {lib.notes.get(i.id)?.flagged && <Icon name="starFill" size={14} className="warn" />}
+                  {(lib.notes.get(i.id)?.shadow ?? 0) > 0 && <span className={`pill lv${lib.notes.get(i.id)!.shadow}`}>{SHADOW_LEVELS[lib.notes.get(i.id)!.shadow!]}</span>}
                   <Icon name="chevR" size={15} className="faint" />
                 </a>
               ))}
@@ -73,7 +74,7 @@ function ShadowList({ lib, params }: Props) {
 
 type RunMode = 'through' | 'repeat' | 'shadow'
 
-function ShadowItem({ item }: { item: Item; lib: Library }) {
+function ShadowItem({ item, lib, reload }: { item: Item; lib: Library; reload: () => Promise<void> }) {
   const url = useMediaUrl(item.audio[0])
   const a = useRef<HTMLAudioElement>(null)
   const run = useRef(0) // bumping this cancels whatever is playing
@@ -239,6 +240,8 @@ function ShadowItem({ item }: { item: Item; lib: Library }) {
         )}
       </div>
 
+      <ShadowLevel item={item} level={lib.notes.get(item.id)?.shadow ?? 0} onChange={reload} />
+
       {segs.length > 0 && (
         <div className="card">
           <h2>フレーズ（タップでそこから）</h2>
@@ -255,6 +258,24 @@ function ShadowItem({ item }: { item: Item; lib: Library }) {
         </div>
       )}
     </>
+  )
+}
+
+/** Self-rating of how well this one can be shadowed; tap the current level again to clear it. */
+function ShadowLevel({ item, level, onChange }: { item: Item; level: number; onChange: () => Promise<void> }) {
+  const set = async (lv: number) => {
+    const n = await getNote(item.id)
+    await putNote({ ...n, shadow: n.shadow === lv ? 0 : lv })
+    await onChange()
+  }
+  return (
+    <div className="card">
+      <h2>習得度</h2>
+      <div className="seg" style={{ display: 'flex' }}>
+        {[1, 2, 3].map(lv => <button key={lv} className={level === lv ? 'on' : ''} onClick={() => void set(lv)}>{SHADOW_LEVELS[lv]}</button>)}
+      </div>
+      <p className="sub" style={{ margin: '8px 0 0' }}>スラスラ＝スクリプトを見ずに、1.0×で最後までついていける。記録画面の本ごとの学習状況に出ます。</p>
+    </div>
   )
 }
 

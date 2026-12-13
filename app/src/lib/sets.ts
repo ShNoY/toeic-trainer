@@ -2,9 +2,9 @@
 // Day 4). Home, Library and the set page all work from this flat list, so
 // any set is one tap from Home or Library instead of book → TEST → Part.
 import type { Library, Scope } from './library'
-import { isNew, isDue, everWrong } from './srs'
+import { isNew, isDue, everWrong, endOfToday } from './srs'
 import { qkey, type Book, type Item } from './types'
-import { partLabel, partName, shortTitle, unitIsSet, unitTitle } from './meta'
+import { isShadowable, partLabel, partName, shortTitle, unitIsSet, unitTitle } from './meta'
 import type { Filter } from '../screens/Practice'
 
 export interface StudySet {
@@ -84,4 +84,30 @@ export function recentSets(lib: Library, limit = 8) {
     .filter(x => x.st.lastAt > 0)
     .sort((a, b) => b.st.lastAt - a.st.lastAt)
     .slice(0, limit)
+}
+
+export interface BookProgress {
+  /** every question in the book, and how its latest answer went */
+  learn: SetStats
+  /** questions ever missed, split into still in review and out of it (4 right in a row) */
+  review: { missed: number; reviewing: number; graduated: number; dueToday: number }
+  /** shadowable items by self-rating level 0–3; empty for books with no audio */
+  shadow: number[]
+}
+
+export function bookProgress(lib: Library, book: Book, now = Date.now()): BookProgress {
+  const items = lib.items.filter(i => i.book === book.id)
+  const review = { missed: 0, reviewing: 0, graduated: 0, dueToday: 0 }
+  const limit = endOfToday(now)
+  for (const i of items) for (const q of i.questions) {
+    const st = lib.qs.get(qkey(i.id, q.no))
+    if (!st?.wrong) continue
+    review.missed++
+    if (st.due == null) review.graduated++
+    else { review.reviewing++; if (st.due <= limit) review.dueToday++ }
+  }
+  const sh = items.filter(isShadowable)
+  const shadow = sh.length ? [0, 0, 0, 0] : []
+  for (const i of sh) shadow[Math.min(3, Math.max(0, lib.notes.get(i.id)?.shadow ?? 0))]++
+  return { learn: stats(lib, items), review, shadow }
 }

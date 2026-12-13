@@ -4,7 +4,10 @@ import { useEffect, useState } from 'react'
 import { allSessions } from '../lib/db'
 import { exportProgress, importProgress, type Backup } from '../lib/backup'
 import { bookOf, type Library } from '../lib/library'
-import { partLabel, partName } from '../lib/meta'
+import { partLabel, partName, SHADOW_LEVELS, shortTitle } from '../lib/meta'
+import { bookProgress } from '../lib/sets'
+import { Tile } from '../components/SetViews'
+import type { Book } from '../lib/types'
 import { href } from '../lib/router'
 import { dayKey, fmtDuration, useStreak } from '../lib/studyTime'
 import { qkey, type SessionRecord } from '../lib/types'
@@ -73,6 +76,8 @@ export function Records({ lib, reload }: { lib: Library; reload: () => Promise<v
         <WeekBars byDay={study?.byDay ?? {}} />
         <p className="faint" style={{ fontSize: 11, margin: '10px 0 0' }}>練習・本番・シャドーイング・解説の画面を開いている時間（3分以上操作がなく音声も止まっているときは数えません）。</p>
       </div>
+
+      {lib.books.map(b => <BookCard key={b.id} lib={lib} book={b} />)}
 
       <SyncCard onPulled={reload} />
 
@@ -148,6 +153,62 @@ export function Records({ lib, reload }: { lib: Library; reload: () => Promise<v
       </div>
       <a className="btn block" href="#/import"><Icon name="book" size={17} />パックを読み込み直す</a>
     </>
+  )
+}
+
+const pct = (n: number, d: number) => d ? Math.round((n / d) * 100) : 0
+/** bar widths stay unrounded so a single item still shows */
+const w = (n: number, d: number) => ({ width: `${d ? (n / d) * 100 : 0}%` })
+
+/** One book: how much is done (新規), how the misses are coming back (復習), and shadowing. */
+function BookCard({ lib, book }: { lib: Library; book: Book }) {
+  const { learn, review, shadow } = bookProgress(lib, book)
+  const shTotal = shadow.reduce((a, b) => a + b, 0)
+  return (
+    <div className="card book-prog">
+      <div className="bp-head">
+        <Tile listening={book.section === 'listening'} size={38} />
+        <span className="grow"><b>{shortTitle(book)}</b><span className="sub">{learn.total}問</span></span>
+      </div>
+
+      <div className="bp-sec">
+        <div className="bp-row"><span>新規</span><b className="num">{pct(learn.seen, learn.total)}<small>%</small></b></div>
+        <div className="bar"><i className="g" style={w(learn.ok, learn.total)} /><i className="o" style={w(learn.ng, learn.total)} /></div>
+        <div className="sub num">解いた {learn.seen}/{learn.total}問{learn.seen > 0 && ` ・ 正答率 ${pct(learn.ok, learn.seen)}%`}</div>
+      </div>
+
+      <div className="bp-sec">
+        <div className="bp-row"><span>復習</span><b className="num">{review.missed ? pct(review.graduated, review.missed) : '–'}{review.missed > 0 && <small>%</small>}</b></div>
+        <div className="bar"><i className="g" style={w(review.graduated, review.missed)} /><i className="o" style={w(review.reviewing, review.missed)} /></div>
+        <div className="sub num">
+          {review.missed
+            ? `間違えた ${review.missed}問のうち 卒業 ${review.graduated} ・ 復習中 ${review.reviewing}`
+            : 'まだ間違えた問題はありません'}
+        </div>
+        {review.dueToday > 0 && (
+          <a className="btn small" style={{ marginTop: 8 }} href={href('/practice', { book: book.id, filter: 'due' })}>
+            <Icon name="play" size={13} />今日の復習 {review.dueToday}問
+          </a>
+        )}
+      </div>
+
+      {shTotal > 0 && (
+        <div className="bp-sec">
+          <div className="bp-row"><span>シャドーイング</span><b className="num">{pct(shadow[3], shTotal)}<small>%</small></b></div>
+          <div className="bar">
+            <i className="g" style={w(shadow[3], shTotal)} />
+            <i className="y" style={w(shadow[2], shTotal)} />
+            <i className="o" style={w(shadow[1], shTotal)} />
+          </div>
+          <div className="legend" style={{ margin: '6px 0 0' }}>
+            <span><i className="g" />{SHADOW_LEVELS[3]} {shadow[3]}</span>
+            <span><i className="y" />{SHADOW_LEVELS[2]} {shadow[2]}</span>
+            <span><i className="o" />{SHADOW_LEVELS[1]} {shadow[1]}</span>
+            <span><i />{SHADOW_LEVELS[0]} {shadow[0]}</span>
+          </div>
+        </div>
+      )}
+    </div>
   )
 }
 

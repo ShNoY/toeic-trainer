@@ -37,7 +37,7 @@ export default function App() {
     case '/start': screen = <Start key={key} lib={lib} params={params} />; break
     case '/practice': screen = <Practice key={key} lib={lib} params={params} reload={reload} />; break
     case '/nonstop': screen = <Nonstop key={key} lib={lib} params={params} reload={reload} />; break
-    case '/shadow': screen = <Shadow key={key} lib={lib} params={params} />; break
+    case '/shadow': screen = <Shadow key={key} lib={lib} params={params} reload={reload} />; break
     case '/item': screen = <ItemView key={key} lib={lib} params={params} reload={reload} />; break
     case '/library': screen = <Library key={key} lib={lib} params={params} />; break
     case '/records': screen = <Records lib={lib} reload={reload} />; break
