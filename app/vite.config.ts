@@ -32,7 +32,8 @@ export default defineConfig({
     react(),
     devPack(),
     VitePWA({
-      registerType: 'autoUpdate',
+      registerType: 'prompt', // src/lib/update.ts decides when to reload
+      injectRegister: false,
       includeAssets: ['favicon.svg', 'apple-touch-icon.png'],
       manifest: {
         name: 'TOEIC トレーナー',
