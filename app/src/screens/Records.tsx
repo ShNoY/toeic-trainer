@@ -1,5 +1,5 @@
 import { Icon, Ring } from '../components/Icons'
-import { SyncCard } from '../components/SyncCard'
+import { AccountCard } from '../components/AccountCard'
 import { useEffect, useState } from 'react'
 import { allSessions } from '../lib/db'
 import { exportProgress, importProgress, type Backup } from '../lib/backup'
@@ -79,7 +79,7 @@ export function Records({ lib, reload }: { lib: Library; reload: () => Promise<v
 
       {lib.books.map(b => <BookCard key={b.id} lib={lib} book={b} />)}
 
-      <SyncCard onPulled={reload} />
+      <AccountCard />
 
       <div className="card">
         <h2>パート別の正答率</h2>
@@ -140,7 +140,7 @@ export function Records({ lib, reload }: { lib: Library; reload: () => Promise<v
       <div className="card">
         <h2>進捗のバックアップ</h2>
         <p className="sub" style={{ marginTop: 0 }}>
-          解答履歴をファイルに書き出して、別の端末で取り込めます（重複は自動で除かれます）。自動同期を使わないときや、念のための保存に。
+          解答履歴をファイルに書き出して、別の端末で取り込めます（重複は自動で除かれます）。Google でログインしないときや、念のための保存に。
         </p>
         <div className="row">
           <button className="btn small" onClick={() => void download()}><Icon name="download" size={16} />書き出す</button>

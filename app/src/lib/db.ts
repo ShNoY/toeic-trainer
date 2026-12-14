@@ -84,7 +84,7 @@ export async function allSessions(): Promise<SessionRecord[]> {
   return rows.sort((a, b) => b.endedAt - a.endedAt)
 }
 
-/** Fired whenever learning data changes locally (answers, sessions, notes), so sync can follow. */
+/** Fired whenever learning data changes locally (answers, sessions, notes), so Drive can follow. */
 export const localChanges = new EventTarget()
 export const markChanged = (urgent = false) =>
   localChanges.dispatchEvent(new CustomEvent('change', { detail: { urgent } }))
@@ -97,8 +97,3 @@ export async function setMeta(key: string, value: unknown) {
   await (await db()).put('meta', value, key)
 }
 
-/** Remember repository paths to upload on the next sync (a pack imported on this device). */
-export async function addPending(paths: string[]) {
-  const cur = (await getMeta<string[]>('syncPending')) ?? []
-  await setMeta('syncPending', [...new Set([...cur, ...paths])])
-}

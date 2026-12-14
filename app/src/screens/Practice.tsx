@@ -4,6 +4,7 @@ import { Icon, Ring } from '../components/Icons'
 import { Img } from '../components/Img'
 import { ItemExtras } from '../components/ItemExtras'
 import { QuestionBlock } from '../components/QuestionBlock'
+import { prefetch } from '../lib/cloud'
 import { putSession } from '../lib/db'
 import { bookOf, inScope, scopeLabel, type Library, type Scope } from '../lib/library'
 import { isTalk, partLabel } from '../lib/meta'
@@ -55,6 +56,8 @@ export function Practice({ lib, params, reload }: Props) {
     const ordered = order === 'random' ? shuffle(sel) : sel
     return limit > 0 ? ordered.slice(0, limit) : ordered
   })
+  // fetch the whole session's audio and images now, so nothing waits mid-way
+  useEffect(() => prefetch(queue), [queue])
   const [sessionId] = useState(() => `${Date.now()}-${Math.random().toString(36).slice(2, 7)}`)
   const [startedAt] = useState(Date.now)
   const [idx, setIdx] = useState(0)

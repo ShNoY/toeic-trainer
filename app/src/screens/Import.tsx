@@ -28,7 +28,7 @@ export function Import({ reload }: { reload: () => Promise<void> }) {
       <Top title="パックの読み込み" />
       <div className="card">
         <p style={{ marginTop: 0 }}>
-          Ankiから書き出した <code>toeic-pack.zip</code> を選んでください。問題・音声・画像はこの端末に保存されます。自動同期がオンなら、あなたの Google ドライブにも送られ、ほかの端末に届きます。
+          Ankiから書き出した <code>toeic-pack.zip</code> を選んでください。Google でログインしていれば、問題・音声・画像はあなたの Google ドライブに保存され、ほかの端末でも使えます。
         </p>
         <p className="sub">
           新しいパックを読み込み直しても、解答履歴・★・メモはそのまま残ります。スマホではファイルアプリ（iCloud Drive など）から選べます。

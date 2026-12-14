@@ -3,6 +3,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { fmt } from '../components/AudioPlayer'
 import { Img } from '../components/Img'
 import { QuestionBlock } from '../components/QuestionBlock'
+import { prefetch } from '../lib/cloud'
 import { putSession } from '../lib/db'
 import { type Library } from '../lib/library'
 import { isTalk, partLabel, readingMinutes, shortTitle, unitTitle } from '../lib/meta'
@@ -33,6 +34,8 @@ export function Nonstop({ lib, params, reload }: Props) {
   // eslint-disable-next-line react-hooks/exhaustive-deps
   [lib.items, book?.id, test, params.get('parts')])
 
+  // fetch the whole test's audio and images now, so the test never waits
+  useEffect(() => prefetch(items), [items])
   const [picks, setPicks] = useState<Picks>({})
   const [state, setState] = useState<'ready' | 'running' | 'finished'>('ready')
   const [result, setResult] = useState<SessionRecord | null>(null)

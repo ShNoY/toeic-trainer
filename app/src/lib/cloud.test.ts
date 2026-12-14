@@ -3,7 +3,7 @@ import 'fake-indexeddb/auto'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { exportProgress, type Backup } from './backup'
 import { _resetDb, allQState, db, getMeta } from './db'
-import { _signedIn, syncNow, type SyncConfig } from './sync'
+import { _push, _reset, _signedIn, _state, loadMedia, refresh, type Account } from './cloud'
 import type { Book, Item } from './types'
 
 /**
@@ -44,6 +44,7 @@ function fakeDrive() {
     }
     let m = u.pathname.match(/^\/drive\/v3\/files\/(\w+)$/)
     if (m && u.searchParams.get('alt') === 'media') return new Response(new Uint8Array(files.get(m[1])!.bytes))
+    if (m && method === 'GET') { const f = files.get(m[1])!; return json({ id: m[1], name: f.name, appProperties: f.appProperties }) }
     if (u.pathname === '/upload/drive/v3/files' && method === 'POST') {
       const { meta, bytes } = await parts(init.body as Blob, h['Content-Type'])
       expect(meta.parents).toEqual(['appDataFolder'])
@@ -95,16 +96,22 @@ const item: Item = {
 
 const writes = (calls: string[]) => calls.filter(c => c.startsWith('POST') || c.startsWith('PATCH'))
 
-describe('Google Drive sync', () => {
+/** A new device: empty database, nothing in memory. */
+async function newDevice() {
+  await freshDb()
+  _reset()
+}
+
+describe('Google Drive as the home of the data', () => {
   beforeEach(async () => {
-    await freshDb()
-    // a question on screen, so a run-out token never navigates away in a test
+    await newDevice()
+    // a question on screen, so a run-out sign-in never navigates away in a test
     vi.stubGlobal('location', { hash: '#/practice' })
     vi.stubGlobal('document', { visibilityState: 'visible' })
     vi.stubGlobal('localStorage', { getItem: () => null, setItem() {}, removeItem() {} })
   })
 
-  it('uploads this device’s pack, and a second device receives it', async () => {
+  it('puts a pack on Drive; another device gets the books at once and media when opened', async () => {
     const g = fakeDrive()
     vi.stubGlobal('fetch', g.fetchFn)
     const d = await db()
@@ -113,24 +120,27 @@ describe('Google Drive sync', () => {
     await d.put('media', new Blob([new Uint8Array([1, 2, 3])], { type: 'audio/mpeg' }), 'q7.mp3')
     await _signedIn('good')
     expect(g.names()).toEqual(['books/b1.json', 'media/q7.mp3', 'progress.json'])
-    const cfg = (await getMeta<SyncConfig>('sync'))!
-    expect(cfg.email).toBe('me@example.com')
-    expect(cfg.lastError).toBeUndefined()
+    expect((await getMeta<Account>('sync'))?.email).toBe('me@example.com')
 
-    // a phone with nothing on it
-    await freshDb()
-    const n = await _signedIn('good')
-    expect(n).toBeGreaterThan(0)
+    // a phone with nothing on it: the library is complete, the audio stays on Drive for now
+    await newDevice()
+    expect(await _signedIn('good')).toBeGreaterThan(0)
     const d2 = await db()
     expect((await d2.get('books', 'b1'))?.title).toBe('Test Book')
     expect((await d2.get('items', item.id))?.audio).toEqual(['q7.mp3'])
-    const m = await d2.get('media', 'q7.mp3')
+    expect(await d2.get('media', 'q7.mp3')).toBeUndefined()
+
+    // the question is opened: fetched once, then kept
+    const m = await loadMedia('q7.mp3')
     expect(new Uint8Array(await m!.arrayBuffer())).toEqual(new Uint8Array([1, 2, 3]))
-    expect(m!.type).toBe('audio/mpeg')
+    expect((await d2.get('media', 'q7.mp3'))?.type).toBe('audio/mpeg')
+    g.calls.length = 0
+    await loadMedia('q7.mp3')
+    expect(g.calls).toEqual([])
 
     // nothing new on either side: nothing written
-    g.calls.length = 0
-    expect(await syncNow()).toBe(0)
+    await refresh()
+    await _push()
     expect(writes(g.calls)).toEqual([])
   })
 
@@ -142,7 +152,7 @@ describe('Google Drive sync', () => {
     await d.put('items', item)
     await _signedIn('good')
     // a second device that imported the same pack itself
-    await freshDb()
+    await newDevice()
     const d2 = await db()
     await d2.put('books', book)
     await d2.put('items', item)
@@ -152,14 +162,15 @@ describe('Google Drive sync', () => {
     expect(writes(g.calls)).toEqual([])
   })
 
-  it('merges another device’s history and writes back the union', async () => {
+  it('merges what another device wrote before writing, so neither loses anything', async () => {
     const g = fakeDrive()
     vi.stubGlobal('fetch', g.fetchFn)
     await _signedIn('good')
+    // the phone answered something since this device last looked
     g.write('progress.json', JSON.stringify(otherDevice(await exportProgress())))
     await (await db()).put('notes', { itemId: 'n1', flagged: true, memo: '', updatedAt: 5 })
+    await _push()
 
-    expect(await syncNow()).toBeGreaterThan(0)
     expect((await allQState()).get('x#1')?.seen).toBe(1)
     expect((await (await db()).getAll('attempts')).length).toBe(1)
     const pushed = JSON.parse(g.read('progress.json')) as Backup
@@ -168,28 +179,35 @@ describe('Google Drive sync', () => {
     expect(g.names()).toEqual(['progress.json']) // updated in place, not duplicated
   })
 
-  it('asks for a new sign-in when the token runs out, without losing the account', async () => {
+  it('asks for a new sign-in when the token runs out, keeping the account', async () => {
     const g = fakeDrive()
     vi.stubGlobal('fetch', g.fetchFn)
     await _signedIn('good')
-    const cfg = (await getMeta<SyncConfig>('sync'))!
-    await (await db()).put('meta', { ...cfg, token: 'expired' }, 'sync')
-    await syncNow()
-    const after = (await getMeta<SyncConfig>('sync'))!
-    expect(after.email).toBe('me@example.com')
-    expect(after.token).toBeUndefined()
+    const a = (await getMeta<Account>('sync'))!
+    const s = _state()
+    if (s.kind !== 'on') throw new Error('not signed in')
+    // as if Google had revoked it
+    s.account.token = 'expired'
+    await refresh()
+    expect((await getMeta<Account>('sync'))).toEqual({ ...a, token: undefined })
+    const after = _state()
+    expect(after.kind === 'on' && after.login).toBe(true)
     // and does not even try Drive while it has no token
     g.calls.length = 0
-    await syncNow()
+    await refresh()
+    expect(await loadMedia('nothing.mp3')).toBeUndefined()
     expect(g.calls).toEqual([])
   })
 
-  it('keeps other errors for the screen instead of throwing from the background', async () => {
+  it('shows other errors instead of throwing from the background', async () => {
     const g = fakeDrive()
     vi.stubGlobal('fetch', g.fetchFn)
     await _signedIn('good')
     g.fetchFn.mockImplementationOnce(async () => new Response('', { status: 500 }))
-    await syncNow()
-    expect((await getMeta<SyncConfig>('sync'))?.lastError).toContain('500')
+    await refresh()
+    const s = _state()
+    expect(s.kind === 'on' && s.error).toContain('500')
+    await refresh()
+    expect(_state()).not.toHaveProperty('error', expect.anything())
   })
 })

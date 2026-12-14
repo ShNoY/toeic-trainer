@@ -1,5 +1,7 @@
 import { Unzip, UnzipInflate } from 'fflate'
-import { addPending, db, markChanged } from './db'
+import { addPending } from './cloud'
+import { db, markChanged } from './db'
+import { mimeOf } from './mime'
 import type { Pack } from './types'
 
 export interface ImportProgress {
@@ -78,7 +80,7 @@ export async function importPack(stream: ReadableStream<Uint8Array>, total: numb
   for (const b of p.books) await tx.objectStore('books').put(b)
   for (const it of p.items) await tx.objectStore('items').put(it)
   await tx.done
-  // hand the new content to sync, which uploads whatever the repository lacks
+  // put the new content on Drive too (in the background; skipped if not signed in)
   await addPending([...p.books.map(b => `books/${b.id}.json`), ...names.map(n => `media/${n}`)])
   markChanged(true)
   onProgress?.({ bytes, total, files: media, phase: 'done' })
@@ -100,9 +102,4 @@ export async function importUrl(url: string, onProgress?: (p: ImportProgress) =>
   return importPack(r.body, Number(r.headers.get('content-length') ?? 0), onProgress)
 }
 
-export function mimeOf(name: string) {
-  const ext = name.split('.').pop()?.toLowerCase()
-  return ({ mp3: 'audio/mpeg', m4a: 'audio/mp4', png: 'image/png', jpg: 'image/jpeg',
-            jpeg: 'image/jpeg', gif: 'image/gif', webp: 'image/webp' } as Record<string, string>)[ext ?? '']
-    ?? 'application/octet-stream'
-}
+export { mimeOf }

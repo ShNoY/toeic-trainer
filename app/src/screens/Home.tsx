@@ -35,9 +35,9 @@ export function Home({ lib }: { lib: Library }) {
         {head}
         <div className="jump only">
           <h3>はじめに</h3>
-          <p className="sub">Ankiのデッキから書き出した <code>toeic-pack.zip</code> を読み込んでください。ほかの端末で同期を使っているなら、記録画面で同期をはじめるだけで問題が届きます。</p>
+          <p className="sub">Ankiのデッキから書き出した <code>toeic-pack.zip</code> を読み込んでください。ほかの端末で Google にログインして使っているなら、記録画面でログインするだけで問題が出てきます。</p>
           <a className="btn primary block" href="#/import"><Icon name="upload" />パックを読み込む</a>
-          <a className="btn block" style={{ marginTop: 8 }} href="#/records"><Icon name="repeat" size={16} />同期をはじめる</a>
+          <a className="btn block" style={{ marginTop: 8 }} href="#/records">Google でログイン</a>
         </div>
       </>
     )
