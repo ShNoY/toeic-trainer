@@ -5,8 +5,7 @@
 // foreground and every half hour; once one is ready, reload right away, unless
 // a question is on screen, in which case wait for the next move off it.
 import { registerSW } from 'virtual:pwa-register'
-
-const studying = () => /^#\/(practice|nonstop|item|shadow\?id)/.test(location.hash)
+import { studying } from './route'
 
 export function startUpdates() {
   let ready = false

@@ -1,70 +1,75 @@
 /// <reference types="node" />
 import 'fake-indexeddb/auto'
-import { createHash } from 'node:crypto'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { exportProgress, type Backup } from './backup'
 import { _resetDb, allQState, db, getMeta } from './db'
-import { connect, syncNow, type SyncConfig } from './sync'
+import { _signedIn, syncNow, type SyncConfig } from './sync'
 import type { Book, Item } from './types'
 
 /**
- * A stand-in for the GitHub API: one account, one repository with a git object
- * store (blobs, trees, commits) and a branch ref, and a log of calls.
+ * A stand-in for the Drive API: one account's appDataFolder (files with a name,
+ * bytes and appProperties) and a log of calls. Accepts the token "good".
  */
-function fakeGitHub({ isPrivate = true } = {}) {
-  const blobs = new Map<string, Buffer>()
-  const trees = new Map<string, Map<string, string>>()
-  const commits = new Map<string, { tree: string; parents: string[] }>()
+function fakeDrive() {
+  const files = new Map<string, { name: string; bytes: Buffer; appProperties: Record<string, string>; t: number }>()
   const calls: string[] = []
   let n = 0
-  const sha = (b: Buffer) => createHash('sha1').update(Buffer.concat([Buffer.from(`blob ${b.length}\0`), b])).digest('hex')
-  const addBlob = (b: Buffer) => { const s = sha(b); blobs.set(s, b); return s }
-  const addTree = (files: Map<string, string>) => { const s = `t${++n}`; trees.set(s, files); return s }
-  const addCommit = (tree: string, parents: string[]) => { const s = `c${++n}`; commits.set(s, { tree, parents }); return s }
-  let head = addCommit(addTree(new Map([['README.md', addBlob(Buffer.from('# data'))]])), [])
-
   const json = (b: unknown, status = 200) => new Response(JSON.stringify(b), { status })
+
+  /** Split a multipart/related body into its JSON metadata and its bytes. */
+  async function parts(body: Blob, type: string) {
+    const b = type.split('boundary=')[1]
+    const raw = Buffer.from(await body.arrayBuffer())
+    const sep = Buffer.from(`--${b}\r\n`)
+    const p1 = raw.indexOf(sep) + sep.length
+    const p2 = raw.indexOf(sep, p1)
+    const meta = JSON.parse(raw.subarray(raw.indexOf('\r\n\r\n', p1) + 4, p2 - 2).toString())
+    const start = raw.indexOf('\r\n\r\n', p2) + 4
+    const end = raw.lastIndexOf(Buffer.from(`\r\n--${b}--`))
+    return { meta, bytes: raw.subarray(start, end) }
+  }
+
   const fetchFn = vi.fn(async (url: string, init: RequestInit = {}) => {
-    const path = url.replace('https://api.github.com', '').split('?')[0]
+    const u = new URL(url)
     const method = init.method ?? 'GET'
-    calls.push(`${method} ${path}`)
+    calls.push(`${method} ${u.pathname}`)
     const h = init.headers as Record<string, string>
-    if (h.Authorization !== 'Bearer good') return json({ message: 'Bad credentials' }, 401)
-    const body = init.body ? JSON.parse(init.body as string) : null
-    if (path === '/user') return json({ login: 'me' })
-    if (path === '/repos/me/toeic-trainer-data') return json({ private: isPrivate, default_branch: 'main' })
-    const g = path.replace('/repos/me/toeic-trainer-data/git', '')
-    if (g === '/ref/heads/main') return json({ object: { sha: head } })
-    if (g === '/refs/heads/main' && method === 'PATCH') {
-      if (!commits.get(body.sha)!.parents.includes(head)) return json({ message: 'not a fast forward' }, 422)
-      head = body.sha
-      return json({ object: { sha: head } })
+    if (h.Authorization !== 'Bearer good') return json({ error: { message: 'Invalid Credentials' } }, 401)
+    if (u.pathname === '/drive/v3/about') return json({ user: { emailAddress: 'me@example.com', displayName: 'Me' } })
+    if (u.pathname === '/drive/v3/files' && method === 'GET') {
+      expect(u.searchParams.get('spaces')).toBe('appDataFolder')
+      const list = [...files].sort((a, b) => b[1].t - a[1].t)
+        .map(([id, f]) => ({ id, name: f.name, appProperties: f.appProperties }))
+      return json({ files: list })
     }
-    let m = g.match(/^\/commits\/(\w+)$/)
-    if (m) return json({ tree: { sha: commits.get(m[1])!.tree } })
-    m = g.match(/^\/trees\/(\w+)$/)
-    if (m) return json({ tree: [...trees.get(m[1])!].map(([p, s]) => ({ path: p, sha: s, type: 'blob' })) })
-    m = g.match(/^\/blobs\/(\w+)$/)
-    if (m) return new Response(new Uint8Array(blobs.get(m[1])!))
-    if (g === '/blobs' && method === 'POST') return json({ sha: addBlob(Buffer.from(body.content, 'base64')) }, 201)
-    if (g === '/trees' && method === 'POST') {
-      const files = new Map(trees.get(body.base_tree))
-      for (const e of body.tree) files.set(e.path, e.sha)
-      return json({ sha: addTree(files) }, 201)
+    let m = u.pathname.match(/^\/drive\/v3\/files\/(\w+)$/)
+    if (m && u.searchParams.get('alt') === 'media') return new Response(new Uint8Array(files.get(m[1])!.bytes))
+    if (u.pathname === '/upload/drive/v3/files' && method === 'POST') {
+      const { meta, bytes } = await parts(init.body as Blob, h['Content-Type'])
+      expect(meta.parents).toEqual(['appDataFolder'])
+      const id = `f${++n}`
+      files.set(id, { name: meta.name, bytes, appProperties: meta.appProperties, t: n })
+      return json({ id })
     }
-    if (g === '/commits' && method === 'POST') return json({ sha: addCommit(body.tree, body.parents) }, 201)
-    return json({ message: 'Not Found' }, 404)
+    m = u.pathname.match(/^\/upload\/drive\/v3\/files\/(\w+)$/)
+    if (m && method === 'PATCH') {
+      const { meta, bytes } = await parts(init.body as Blob, h['Content-Type'])
+      const f = files.get(m[1])!
+      files.set(m[1], { ...f, bytes, appProperties: meta.appProperties, t: ++n })
+      return json({ id: m[1] })
+    }
+    return json({ error: { message: 'Not Found' } }, 404)
   })
 
-  const files = () => trees.get(commits.get(head)!.tree)!
-  const read = (p: string) => blobs.get(files().get(p)!)!.toString()
-  /** another device commits files straight to the branch */
-  const commitFiles = (add: Record<string, Buffer | string>) => {
-    const f = new Map(files())
-    for (const [p, c] of Object.entries(add)) f.set(p, addBlob(Buffer.from(c)))
-    head = addCommit(addTree(f), [head])
+  const names = () => [...files.values()].map(f => f.name).sort()
+  const read = (name: string) => [...files.values()].find(f => f.name === name)!.bytes.toString()
+  /** another device writes a file */
+  const write = (name: string, content: string) => {
+    const hit = [...files].find(([, f]) => f.name === name)
+    const f = { name, bytes: Buffer.from(content), appProperties: { sha: `other${++n}` }, t: n }
+    files.set(hit?.[0] ?? `f${n}`, f)
   }
-  return { calls, fetchFn, files, read, commitFiles, blobs }
+  return { calls, fetchFn, names, read, write, files }
 }
 
 async function freshDb() {
@@ -88,35 +93,33 @@ const item: Item = {
   audio: ['q7.mp3'], prep: null, images: [], questions: [], script: '', translation: [], vocab: [],
 }
 
-describe('repository sync', () => {
-  beforeEach(freshDb)
+const writes = (calls: string[]) => calls.filter(c => c.startsWith('POST') || c.startsWith('PATCH'))
 
-  it('rejects a bad token without saving it', async () => {
-    vi.stubGlobal('fetch', fakeGitHub().fetchFn)
-    await expect(connect('bad')).rejects.toThrow('トークンが無効')
-    expect(await getMeta('sync')).toBeUndefined()
-  })
-
-  it('refuses a public repository', async () => {
-    vi.stubGlobal('fetch', fakeGitHub({ isPrivate: false }).fetchFn)
-    await expect(connect('good')).rejects.toThrow('非公開')
-    expect(await getMeta('sync')).toBeUndefined()
+describe('Google Drive sync', () => {
+  beforeEach(async () => {
+    await freshDb()
+    // a question on screen, so a run-out token never navigates away in a test
+    vi.stubGlobal('location', { hash: '#/practice' })
+    vi.stubGlobal('document', { visibilityState: 'visible' })
+    vi.stubGlobal('localStorage', { getItem: () => null, setItem() {}, removeItem() {} })
   })
 
   it('uploads this device’s pack, and a second device receives it', async () => {
-    const gh = fakeGitHub()
-    vi.stubGlobal('fetch', gh.fetchFn)
+    const g = fakeDrive()
+    vi.stubGlobal('fetch', g.fetchFn)
     const d = await db()
     await d.put('books', book)
     await d.put('items', item)
     await d.put('media', new Blob([new Uint8Array([1, 2, 3])], { type: 'audio/mpeg' }), 'q7.mp3')
-    await connect('good')
-    expect([...gh.files().keys()].sort()).toEqual(['README.md', 'books/b1.json', 'media/q7.mp3', 'progress.json'])
-    expect((await getMeta<SyncConfig>('sync'))?.lastError).toBeUndefined()
+    await _signedIn('good')
+    expect(g.names()).toEqual(['books/b1.json', 'media/q7.mp3', 'progress.json'])
+    const cfg = (await getMeta<SyncConfig>('sync'))!
+    expect(cfg.email).toBe('me@example.com')
+    expect(cfg.lastError).toBeUndefined()
 
     // a phone with nothing on it
     await freshDb()
-    const n = await connect('good')
+    const n = await _signedIn('good')
     expect(n).toBeGreaterThan(0)
     const d2 = await db()
     expect((await d2.get('books', 'b1'))?.title).toBe('Test Book')
@@ -125,71 +128,68 @@ describe('repository sync', () => {
     expect(new Uint8Array(await m!.arrayBuffer())).toEqual(new Uint8Array([1, 2, 3]))
     expect(m!.type).toBe('audio/mpeg')
 
-    // nothing new on either side: no commit
-    gh.calls.length = 0
+    // nothing new on either side: nothing written
+    g.calls.length = 0
     expect(await syncNow()).toBe(0)
-    expect(gh.calls.filter(c => c.startsWith('POST') || c.startsWith('PATCH'))).toEqual([])
+    expect(writes(g.calls)).toEqual([])
   })
 
-  it('does not upload a pack the repository already has', async () => {
-    const gh = fakeGitHub()
-    vi.stubGlobal('fetch', gh.fetchFn)
+  it('does not upload a pack Drive already has', async () => {
+    const g = fakeDrive()
+    vi.stubGlobal('fetch', g.fetchFn)
     const d = await db()
     await d.put('books', book)
     await d.put('items', item)
-    await connect('good')
-    const before = gh.blobs.size
+    await _signedIn('good')
     // a second device that imported the same pack itself
     await freshDb()
     const d2 = await db()
     await d2.put('books', book)
     await d2.put('items', item)
-    gh.calls.length = 0
-    await connect('good')
-    expect(gh.blobs.size).toBe(before)
-    expect(gh.calls).not.toContain('POST /repos/me/toeic-trainer-data/git/blobs')
+    g.calls.length = 0
+    await _signedIn('good')
+    expect(g.names()).toEqual(['books/b1.json', 'progress.json'])
+    expect(writes(g.calls)).toEqual([])
   })
 
-  it('merges another device’s history and pushes the union', async () => {
-    const gh = fakeGitHub()
-    vi.stubGlobal('fetch', gh.fetchFn)
-    await connect('good')
-    gh.commitFiles({ 'progress.json': JSON.stringify(otherDevice(await exportProgress())) })
+  it('merges another device’s history and writes back the union', async () => {
+    const g = fakeDrive()
+    vi.stubGlobal('fetch', g.fetchFn)
+    await _signedIn('good')
+    g.write('progress.json', JSON.stringify(otherDevice(await exportProgress())))
+    await (await db()).put('notes', { itemId: 'n1', flagged: true, memo: '', updatedAt: 5 })
 
     expect(await syncNow()).toBeGreaterThan(0)
     expect((await allQState()).get('x#1')?.seen).toBe(1)
     expect((await (await db()).getAll('attempts')).length).toBe(1)
-  })
-
-  it('starts over when another device committed in between', async () => {
-    const gh = fakeGitHub()
-    vi.stubGlobal('fetch', gh.fetchFn)
-    await connect('good')
-    // the phone commits right after this device reads HEAD
-    let once = true
-    const inner = gh.fetchFn.getMockImplementation()!
-    gh.fetchFn.mockImplementation(async (url: string, init?: RequestInit) => {
-      const r = await inner(url, init)
-      if (once && url.includes('/git/trees/') && !init?.method) {
-        once = false
-        gh.commitFiles({ 'progress.json': JSON.stringify(otherDevice(await exportProgress())) })
-      }
-      return r
-    })
-    await (await db()).put('notes', { itemId: 'n1', flagged: true, memo: '', updatedAt: 5 })
-    await syncNow()
-    expect((await getMeta<SyncConfig>('sync'))?.lastError).toBeUndefined()
-    const pushed = JSON.parse(gh.read('progress.json')) as Backup
-    expect(pushed.notes.map(n => n.itemId)).toEqual(['n1'])
+    const pushed = JSON.parse(g.read('progress.json')) as Backup
+    expect(pushed.notes.map(x => x.itemId)).toEqual(['n1'])
     expect(pushed.qstate.map(q => q.key)).toEqual(['x#1'])
+    expect(g.names()).toEqual(['progress.json']) // updated in place, not duplicated
   })
 
-  it('keeps the error for the screen instead of throwing from the background', async () => {
-    vi.stubGlobal('fetch', fakeGitHub().fetchFn)
-    await connect('good')
+  it('asks for a new sign-in when the token runs out, without losing the account', async () => {
+    const g = fakeDrive()
+    vi.stubGlobal('fetch', g.fetchFn)
+    await _signedIn('good')
     const cfg = (await getMeta<SyncConfig>('sync'))!
-    await (await db()).put('meta', { ...cfg, token: 'revoked' }, 'sync')
+    await (await db()).put('meta', { ...cfg, token: 'expired' }, 'sync')
     await syncNow()
-    expect((await getMeta<SyncConfig>('sync'))?.lastError).toContain('トークンが無効')
+    const after = (await getMeta<SyncConfig>('sync'))!
+    expect(after.email).toBe('me@example.com')
+    expect(after.token).toBeUndefined()
+    // and does not even try Drive while it has no token
+    g.calls.length = 0
+    await syncNow()
+    expect(g.calls).toEqual([])
+  })
+
+  it('keeps other errors for the screen instead of throwing from the background', async () => {
+    const g = fakeDrive()
+    vi.stubGlobal('fetch', g.fetchFn)
+    await _signedIn('good')
+    g.fetchFn.mockImplementationOnce(async () => new Response('', { status: 500 }))
+    await syncNow()
+    expect((await getMeta<SyncConfig>('sync'))?.lastError).toContain('500')
   })
 })

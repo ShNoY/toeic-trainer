@@ -1,36 +1,46 @@
-// Automatic sync between devices through one PRIVATE GitHub repository the
-// user owns (toeic-trainer-data). It holds both the content and the history:
+// Automatic sync between devices through the user's own Google Drive. Signing
+// in with Google is all a device needs. Everything lives in the app's hidden
+// folder in that Drive (appDataFolder: only this app can see it, it doesn't
+// show up among the user's files, and it counts against their Drive storage):
 //
 //   books/<bookId>.json   one book and its items, as a pack would carry them
 //   media/<name>          audio and images
 //   progress.json         answers, review state, ★, memos, sessions, study time
 //
-// Every device holds a fine-grained token that can read and write only that
-// repository. A sync reads HEAD's tree and downloads any book or media file
-// whose blob changed since this device last saw it, merges progress.json (the
-// same union merge as a backup import), then commits in ONE commit whatever
-// this device has that the repository lacks: a pack imported here, newer
-// progress. If another device moved HEAD in between, the ref update is refused
-// and the sync starts over, so devices converge however their syncs interleave.
+// Each file carries the git-style SHA-1 of its bytes in appProperties.sha, so a
+// device downloads only what changed since it last looked and never uploads a
+// file Drive already has (two devices that imported the same pack). History is
+// merged as a union (the same merge as a backup import), so when two devices
+// write progress.json at once and one overwrites the other, the next sync on
+// the overwritten device puts its part back: they converge anyway.
 //
-// The repository must be private; connect() refuses a public one, since the
-// books are the user's own copies and must not be published.
+// Sign-in is Google's OAuth redirect: the page goes to accounts.google.com and
+// comes back with an access token in the URL fragment. There is no server, so a
+// token lasts an hour; after that, the app goes back to Google with
+// prompt=none, which returns a new token straight away while the device is
+// still signed in to Google: the screen blinks and that's all. Only when Google
+// wants the user (signed out, consent revoked) does the button come back.
 import { useEffect, useState } from 'react'
 import { exportProgress, importProgress, type Backup } from './backup'
 import { addPending, db, getMeta, localChanges, setMeta } from './db'
 import { mimeOf } from './importPack'
+import { studying } from './route'
 import type { Book, Item } from './types'
 
-const API = 'https://api.github.com'
-export const REPO_NAME = 'toeic-trainer-data'
+/** OAuth client ID of the Google Cloud project (public by design; it only works from the origins registered there). */
+export const GOOGLE_CLIENT_ID: string = import.meta.env.VITE_GOOGLE_CLIENT_ID ?? ''
+const SCOPE = 'https://www.googleapis.com/auth/drive.appdata'
+const DRIVE = 'https://www.googleapis.com/drive/v3'
+const UPLOAD = 'https://www.googleapis.com/upload/drive/v3'
 const PROGRESS = 'progress.json'
 
 export interface SyncConfig {
-  token: string
-  login: string
-  /** owner/name */
-  repo: string
-  branch: string
+  /** Google account, also the login_hint for silent sign-in */
+  email: string
+  name?: string
+  token?: string
+  /** ms epoch when the token stops working */
+  expires?: number
   lastSync?: number
   lastError?: string
 }
@@ -39,41 +49,166 @@ export interface SyncStep { label: string; done: number; total: number }
 
 export type SyncState =
   | { kind: 'off'; notice?: string }
-  | { kind: 'idle'; cfg: SyncConfig }
+  /** `login`: the token ran out and Google needs a tap to give a new one */
+  | { kind: 'idle'; cfg: SyncConfig; login?: boolean }
   | { kind: 'busy'; cfg: SyncConfig; step?: SyncStep }
 
 const bus = new EventTarget()
 let state: SyncState = { kind: 'off' }
 const set = (s: SyncState) => { state = s; bus.dispatchEvent(new Event('state')) }
 
-class Conflict extends Error {}
+class SignedOut extends Error { constructor() { super('Google のログインが切れました') } }
 
-type GhInit = RequestInit & { raw?: boolean }
+type Stored = SyncConfig & { repo?: string }
 
-async function gh(token: string, path: string, init: GhInit = {}) {
-  const { raw, ...rest } = init
-  const r = await fetch(`${API}${path}`, {
-    ...rest,
-    headers: {
-      Accept: raw ? 'application/vnd.github.raw+json' : 'application/vnd.github+json',
-      Authorization: `Bearer ${token}`,
-      'X-GitHub-Api-Version': '2022-11-28',
-      ...(rest.body ? { 'Content-Type': 'application/json' } : {}),
-    },
-    cache: 'no-store',
+// ---- sign-in
+
+const RETURN = 'toeic-auth-return'
+const STATE = 'toeic-auth-state'
+const SILENT = 'toeic-auth-silent'
+
+const redirectUri = () => location.origin + import.meta.env.BASE_URL
+
+/**
+ * Go to Google to sign in. With `hint` (the account already used here) and
+ * `silent`, Google answers without showing anything if it can.
+ */
+export function signIn(hint?: string, silent = false) {
+  if (!GOOGLE_CLIENT_ID) throw new Error('Google ログインの設定がまだです')
+  const nonce = crypto.randomUUID()
+  sessionStorage.setItem(STATE, nonce)
+  sessionStorage.setItem(RETURN, location.hash)
+  if (silent) localStorage.setItem(SILENT, String(Date.now()))
+  const p = new URLSearchParams({
+    client_id: GOOGLE_CLIENT_ID,
+    redirect_uri: redirectUri(),
+    response_type: 'token',
+    scope: SCOPE,
+    include_granted_scopes: 'true',
+    state: nonce,
   })
-  if (r.status === 401) throw new Error('トークンが無効です（期限切れか、取り消された可能性があります）')
-  if (r.status === 422 && path.includes('/git/refs/')) throw new Conflict('another device moved HEAD')
-  if (r.status === 403 || r.status === 404) {
-    const m = (await r.json().catch(() => ({}))) as { message?: string }
-    throw new Error(`GitHub が拒否しました: ${m.message ?? r.status}（トークンで ${REPO_NAME} を選び、Contents を Read and write にしたか確認してください）`)
-  }
-  if (r.status === 409) throw new Error(`${REPO_NAME} が空です。README などを1つ入れてから、もう一度試してください`)
-  if (!r.ok) throw new Error(`GitHub: ${r.status}`)
-  return raw ? r : r.json()
+  if (silent) p.set('prompt', 'none')
+  else if (!hint) p.set('prompt', 'select_account')
+  if (hint) p.set('login_hint', hint)
+  location.assign(`https://accounts.google.com/o/oauth2/v2/auth?${p}`)
 }
 
-// ---- git blob ids, so identical files on two devices are never uploaded twice
+type Returned = { token: string; expires: number } | { error: string }
+let returned: Returned | null = null
+
+/**
+ * Pick up Google's answer from the URL fragment before the router sees it, and
+ * put back the screen the user was on. Call once, before rendering.
+ */
+export function takeRedirect() {
+  const h = location.hash.slice(1)
+  if (!/(^|&)(access_token|error)=/.test(h)) return
+  const p = new URLSearchParams(h)
+  const ok = !!p.get('state') && p.get('state') === sessionStorage.getItem(STATE)
+  const back = sessionStorage.getItem(RETURN) ?? ''
+  sessionStorage.removeItem(STATE)
+  sessionStorage.removeItem(RETURN)
+  history.replaceState(null, '', location.pathname + location.search + back)
+  if (!ok) return
+  const token = p.get('access_token')
+  if (token && !(p.get('scope') ?? '').split(' ').includes(SCOPE)) returned = { error: 'scope' }
+  else if (token) returned = { token, expires: Date.now() + (Number(p.get('expires_in')) || 3600) * 1000 }
+  else returned = { error: p.get('error') ?? 'unknown' }
+}
+
+/** Use a token Google just gave, or report why it didn't. */
+async function takeReturned() {
+  const r = returned
+  returned = null
+  if (!r) return
+  const prev = await getMeta<Stored>('sync')
+  if ('error' in r) {
+    if (prev?.email && !prev.repo) {
+      // silent sign-in found no Google session on this device: the button it is
+      set({ kind: 'idle', cfg: prev, login: true })
+    } else {
+      set({ kind: 'off', notice: r.error === 'scope'
+        ? '「Google ドライブのアプリデータ」へのアクセスにチェックを入れて、もう一度ログインしてください'
+        : r.error === 'access_denied' ? 'ログインがキャンセルされました' : `Google ログインに失敗しました（${r.error}）` })
+    }
+    return
+  }
+  const about = (await (await drive(r.token, `${DRIVE}/about?fields=user(emailAddress,displayName)`)).json()) as
+    { user: { emailAddress: string; displayName?: string } }
+  const email = about.user.emailAddress
+  const same = !!prev?.email && prev.email === email && !prev.repo
+  if (!same) {
+    // a device new to this Drive offers everything it has; files Drive already holds are skipped by hash
+    await setMeta('syncFiles', undefined)
+    await addPending(await everythingLocal())
+  }
+  const cfg: SyncConfig = {
+    ...(same ? prev : {}), email, name: about.user.displayName, token: r.token, expires: r.expires,
+  }
+  await setMeta('sync', cfg)
+  set({ kind: 'idle', cfg })
+}
+
+/** Stop syncing on this device. Its data and the Drive copy stay. */
+export async function disconnect() {
+  const cfg = await getMeta<SyncConfig>('sync')
+  await setMeta('sync', undefined)
+  set({ kind: 'off' })
+  if (cfg?.token) {
+    void fetch(`https://oauth2.googleapis.com/revoke?token=${encodeURIComponent(cfg.token)}`, { method: 'POST' }).catch(() => {})
+  }
+}
+
+// ---- Drive
+
+async function drive(token: string, url: string, init: RequestInit = {}) {
+  const r = await fetch(url, { ...init, headers: { Authorization: `Bearer ${token}`, ...init.headers }, cache: 'no-store' })
+  if (r.status === 401) throw new SignedOut()
+  if (r.status === 403) {
+    const m = (await r.json().catch(() => ({}))) as { error?: { message?: string } }
+    throw new Error(`Google ドライブが拒否しました: ${m.error?.message ?? 403}`)
+  }
+  if (r.status === 507 || r.status === 413) throw new Error('Google ドライブの空き容量が足りません')
+  if (!r.ok) throw new Error(`Google ドライブ: ${r.status}`)
+  return r
+}
+
+interface DriveFile { id: string; name: string; appProperties?: { sha?: string } }
+
+/** Every file in the app folder, by name. If two devices created the same name at once, the newest wins. */
+async function listAll(token: string) {
+  const out = new Map<string, DriveFile>()
+  let page = ''
+  do {
+    const q = new URLSearchParams({
+      spaces: 'appDataFolder', pageSize: '1000', orderBy: 'modifiedTime desc',
+      fields: 'nextPageToken,files(id,name,appProperties)',
+    })
+    if (page) q.set('pageToken', page)
+    const r = (await (await drive(token, `${DRIVE}/files?${q}`)).json()) as { files: DriveFile[]; nextPageToken?: string }
+    for (const f of r.files) if (!out.has(f.name)) out.set(f.name, f)
+    page = r.nextPageToken ?? ''
+  } while (page)
+  return out
+}
+
+/** Create or replace one file, its hash in appProperties. */
+async function upload(token: string, name: string, bytes: Uint8Array, sha: string, id?: string) {
+  const b = `toeic${crypto.randomUUID()}`
+  const meta = id ? { appProperties: { sha } } : { name, parents: ['appDataFolder'], appProperties: { sha } }
+  const body = new Blob([
+    `--${b}\r\nContent-Type: application/json; charset=UTF-8\r\n\r\n${JSON.stringify(meta)}\r\n`,
+    `--${b}\r\nContent-Type: ${name.startsWith('media/') ? mimeOf(name) : 'application/json'}\r\n\r\n`,
+    bytes as BlobPart, `\r\n--${b}--`,
+  ])
+  const url = id ? `${UPLOAD}/files/${id}?uploadType=multipart&fields=id` : `${UPLOAD}/files?uploadType=multipart&fields=id`
+  const r = (await (await drive(token, url, {
+    method: id ? 'PATCH' : 'POST', body, headers: { 'Content-Type': `multipart/related; boundary=${b}` },
+  })).json()) as { id: string }
+  return r.id
+}
+
+// ---- hashes, so identical files on two devices are never uploaded twice
 
 const enc = new TextEncoder()
 
@@ -85,13 +220,7 @@ async function gitSha(bytes: Uint8Array) {
   return [...d].map(b => b.toString(16).padStart(2, '0')).join('')
 }
 
-function base64(bytes: Uint8Array) {
-  let s = ''
-  for (let i = 0; i < bytes.length; i += 0x8000) s += String.fromCharCode(...bytes.subarray(i, i + 0x8000))
-  return btoa(s)
-}
-
-/** A book as stored in the repository. Items come in key order, so every device writes the same bytes. */
+/** A book as stored in Drive. Items come in key order, so every device writes the same bytes. */
 async function bookFile(bookId: string): Promise<Uint8Array | null> {
   const d = await db()
   const book = await d.get('books', bookId)
@@ -109,7 +238,7 @@ async function localFile(path: string): Promise<Uint8Array | null> {
   return null
 }
 
-/** Paths of everything this device holds that the repository should have. */
+/** Paths of everything this device holds that Drive should have. */
 async function everythingLocal() {
   const d = await db()
   const books = (await d.getAllKeys('books')).map(k => `books/${k}.json`)
@@ -125,130 +254,81 @@ async function pool<T>(xs: T[], n: number, f: (x: T) => Promise<void>) {
   }))
 }
 
-// ---- connect / disconnect
-
-/** Where to make the token: fine-grained, Contents read/write, a year. The repository is picked on the page. */
-export const TOKEN_URL = 'https://github.com/settings/personal-access-tokens/new?' + new URLSearchParams({
-  name: 'TOEIC Trainer sync',
-  description: `TOEIC トレーナーの同期用。Repository access で ${REPO_NAME} だけを選ぶ`,
-  expires_in: '366',
-  contents: 'write',
-})
-
-/** Check the token and the repository, then sync. A second device given a token for the same repository joins it. */
-export async function connect(token: string) {
-  token = token.trim()
-  if (!token) throw new Error('トークンを入力してください')
-  const me = (await gh(token, '/user')) as { login: string }
-  const repo = `${me.login}/${REPO_NAME}`
-  let info: { private: boolean; default_branch: string }
-  try {
-    info = (await gh(token, `/repos/${repo}`)) as typeof info
-  } catch {
-    throw new Error(`${repo} が見つかりません。トークンの Repository access で ${REPO_NAME} を選んだか確認してください`)
-  }
-  if (!info.private) throw new Error(`${repo} が公開リポジトリになっています。本の内容を置くので、非公開（Private）にしてください`)
-  // a device that never synced offers everything it has; identical files are skipped by hash
-  if (!(await getMeta('syncFiles'))) await addPending(await everythingLocal())
-  const cfg: SyncConfig = { token, login: me.login, repo, branch: info.default_branch }
-  await setMeta('sync', cfg)
-  set({ kind: 'idle', cfg })
-  return syncNow()
-}
-
-export async function disconnect() {
-  await setMeta('sync', undefined)
-  set({ kind: 'off' })
-}
-
 // ---- sync
 
 let running: Promise<number> | null = null
 let again = false
-/** blob shas this session already uploaded, so a retry after a conflict doesn't upload them again */
-const uploaded = new Set<string>()
 
-interface TreeEntry { path: string; sha: string; type: string }
-
-async function syncOnce(cfg: SyncConfig, step: (s?: SyncStep) => void): Promise<number> {
-  const t = cfg.token, base = `/repos/${cfg.repo}/git`
-  const ref = (await gh(t, `${base}/ref/heads/${cfg.branch}`)) as { object: { sha: string } }
-  const head = ref.object.sha
-  const commit = (await gh(t, `${base}/commits/${head}`)) as { tree: { sha: string } }
-  const tree = (await gh(t, `${base}/trees/${commit.tree.sha}?recursive=1`)) as { tree: TreeEntry[] }
-  const remote = new Map(tree.tree.filter(e => e.type === 'blob').map(e => [e.path, e.sha]))
+async function syncOnce(token: string, step: (s?: SyncStep) => void): Promise<number> {
+  const remote = await listAll(token)
   const known = (await getMeta<Record<string, string>>('syncFiles')) ?? {}
   const d = await db()
+  const get = (f: DriveFile) => drive(token, `${DRIVE}/files/${f.id}?alt=media`)
+  const sha = (f: DriveFile) => f.appProperties?.sha ?? f.id
   let changed = 0
 
   // 1. content another device added
-  const fetchBlob = async (sha: string) => (await gh(t, `${base}/blobs/${sha}`, { raw: true })) as Response
-  const books = [...remote].filter(([p, s]) => p.startsWith('books/') && p.endsWith('.json') && known[p] !== s)
-  for (const [p, s] of books) {
-    const { book, items } = (await (await fetchBlob(s)).json()) as { book: Book; items: Item[] }
+  const books = [...remote.values()].filter(f => f.name.startsWith('books/') && known[f.name] !== sha(f))
+  for (const f of books) {
+    const { book, items } = (await (await get(f)).json()) as { book: Book; items: Item[] }
     const tx = d.transaction(['books', 'items'], 'readwrite')
     await tx.objectStore('books').put(book)
     for (const it of items) await tx.objectStore('items').put(it)
     await tx.done
-    known[p] = s
+    known[f.name] = sha(f)
     changed++
   }
-  const media = [...remote].filter(([p, s]) => p.startsWith('media/') && known[p] !== s)
+  const media = [...remote.values()].filter(f => f.name.startsWith('media/') && known[f.name] !== sha(f))
   let got = 0
-  await pool(media, 6, async ([p, s]) => {
-    const name = p.slice(6)
-    const buf = await (await fetchBlob(s)).arrayBuffer()
+  await pool(media, 6, async f => {
+    const name = f.name.slice(6)
+    const buf = await (await get(f)).arrayBuffer()
     await d.put('media', new Blob([buf], { type: mimeOf(name) }), name)
-    known[p] = s
+    known[f.name] = sha(f)
     if (++got % 20 === 0) await setMeta('syncFiles', known) // resume here if the app is closed midway
     step({ label: '問題の音声・画像を受け取り中', done: got, total: media.length })
   })
   if (books.length || media.length) { await setMeta('syncFiles', known); changed++ }
 
   // 2. history
-  const remoteProgress = remote.get(PROGRESS)
-  if (remoteProgress && known[PROGRESS] !== remoteProgress) {
-    const b = (await (await fetchBlob(remoteProgress)).json()) as Backup
+  const rp = remote.get(PROGRESS)
+  if (rp && known[PROGRESS] !== sha(rp)) {
+    const b = (await (await get(rp)).json()) as Backup
     changed += (await importProgress(b)).changed
   }
 
-  // 3. what this device has that the repository lacks
-  const out: { path: string; sha: string }[] = []
+  // 3. what this device has that Drive lacks
   const put = async (path: string, bytes: Uint8Array) => {
-    const sha = await gitSha(bytes)
-    if (remote.get(path) === sha) { known[path] = sha; return }
-    if (!uploaded.has(sha)) {
-      await gh(t, `${base}/blobs`, { method: 'POST', body: JSON.stringify({ content: base64(bytes), encoding: 'base64' }) })
-      uploaded.add(sha)
+    const s = await gitSha(bytes)
+    const f = remote.get(path)
+    if (f?.appProperties?.sha !== s) {
+      const id = await upload(token, path, bytes, s, f?.id)
+      remote.set(path, { id, name: path, appProperties: { sha: s } })
     }
-    out.push({ path, sha })
+    known[path] = s
   }
   const pending = (await getMeta<string[]>('syncPending')) ?? []
   let sent = 0
-  await pool(pending, 3, async path => {
+  await pool(pending, 4, async path => {
     const bytes = await localFile(path)
     if (bytes) await put(path, bytes)
-    step({ label: '問題をリポジトリに送信中', done: ++sent, total: pending.length })
+    if (++sent % 20 === 0) await setMeta('syncFiles', known)
+    step({ label: '問題を Google ドライブに送信中', done: sent, total: pending.length })
   })
   step(undefined)
   const mine = await exportProgress()
   await put(PROGRESS, enc.encode(JSON.stringify({ ...mine, exportedAt: '' })))
 
-  if (out.length) {
-    const nt = (await gh(t, `${base}/trees`, { method: 'POST', body: JSON.stringify({
-      base_tree: commit.tree.sha,
-      tree: out.map(o => ({ path: o.path, mode: '100644', type: 'blob', sha: o.sha })),
-    }) })) as { sha: string }
-    const what = out.some(o => o.path !== PROGRESS) ? 'content and progress' : 'progress'
-    const c = (await gh(t, `${base}/commits`, { method: 'POST', body: JSON.stringify({
-      message: `sync ${what} from a device`, tree: nt.sha, parents: [head],
-    }) })) as { sha: string }
-    await gh(t, `${base}/refs/heads/${cfg.branch}`, { method: 'PATCH', body: JSON.stringify({ sha: c.sha, force: false }) })
-    for (const o of out) known[o.path] = o.sha
-  }
   await setMeta('syncFiles', known)
   if (pending.length) await setMeta('syncPending', ((await getMeta<string[]>('syncPending')) ?? []).filter(p => !pending.includes(p)))
   return changed
+}
+
+/** The token ran out: go back to Google quietly, unless a question is on screen or that just failed. */
+function relogin(cfg: SyncConfig) {
+  set({ kind: 'idle', cfg, login: true })
+  const lastTry = Number(localStorage.getItem(SILENT) ?? 0)
+  if (!studying() && document.visibilityState === 'visible' && Date.now() - lastTry > 10 * 60_000) signIn(cfg.email, true)
 }
 
 /**
@@ -259,19 +339,24 @@ export function syncNow(): Promise<number> {
   if (running) { again = true; return running }
   running = (async () => {
     let total = 0
-    let conflicts = 0
     do {
       again = false
-      const cfg = await getMeta<SyncConfig>('sync')
-      if (!cfg?.token || !cfg.repo) { set({ kind: 'off' }); return total }
+      const cfg = await getMeta<Stored>('sync')
+      if (!cfg?.email || cfg.repo) { set({ kind: 'off' }); return total }
+      if (!cfg.token || (cfg.expires ?? 0) < Date.now() + 60_000) { relogin(cfg); return total }
       set({ kind: 'busy', cfg })
       try {
-        total += await syncOnce(cfg, step => set({ kind: 'busy', cfg, step }))
+        total += await syncOnce(cfg.token, step => set({ kind: 'busy', cfg, step }))
         const ok: SyncConfig = { ...cfg, lastSync: Date.now(), lastError: undefined }
         await setMeta('sync', ok)
         set({ kind: 'idle', cfg: ok })
       } catch (e) {
-        if (e instanceof Conflict && ++conflicts < 5) { again = true; continue }
+        if (e instanceof SignedOut) {
+          const out: SyncConfig = { ...cfg, token: undefined }
+          await setMeta('sync', out)
+          relogin(out)
+          break
+        }
         const bad: SyncConfig = { ...cfg, lastError: e instanceof Error ? e.message : String(e) }
         await setMeta('sync', bad)
         set({ kind: 'idle', cfg: bad })
@@ -299,17 +384,19 @@ export function useAutoSync(onPulled: () => void) {
   useEffect(() => {
     let last = 0
     const pull = () => { last = Date.now(); void syncNow().then(n => { if (n) onPulled() }) }
-    void getMeta<SyncConfig & { gistId?: string }>('sync').then(async cfg => {
-      if (!cfg?.token) return
-      if (!cfg.repo) {
-        // the first version synced through a gist and only the history
+    void (async () => {
+      await takeReturned().catch(e => set({ kind: 'off', notice: e instanceof Error ? e.message : String(e) }))
+      const cfg = await getMeta<Stored>('sync')
+      if (!cfg) return
+      if (cfg.repo) {
+        // the previous version synced through a GitHub repository
         await setMeta('sync', undefined)
-        set({ kind: 'off', notice: '同期の仕組みが新しくなり、問題そのものも同期できるようになりました。お手数ですが、下の手順でトークンを作り直してください。' })
+        set({ kind: 'off', notice: '同期が Google ログインだけで使えるようになりました。下のボタンから Google でログインしてください（GitHub のトークンはもう要りません）。' })
         return
       }
-      set({ kind: 'idle', cfg })
+      if (state.kind === 'off') set({ kind: 'idle', cfg })
       pull()
-    })
+    })()
     const onChange = (e: Event) => {
       if (state.kind === 'off') return
       schedule((e as CustomEvent<{ urgent: boolean }>).detail?.urgent ? 3000 : 30000, onPulled)
@@ -318,15 +405,19 @@ export function useAutoSync(onPulled: () => void) {
       if (document.visibilityState !== 'visible' || state.kind === 'off') return
       if (Date.now() - last >= 30000) pull()
     }
+    // a token that ran out while a question was on screen: renew it once the user moves off
+    const onRoute = () => { if (state.kind === 'idle' && state.login && !studying()) pull() }
     const tick = setInterval(() => {
       if (document.visibilityState === 'visible' && state.kind === 'idle' && Date.now() - last >= 120000) pull()
     }, 30000)
     localChanges.addEventListener('change', onChange)
     document.addEventListener('visibilitychange', onVisible)
+    window.addEventListener('hashchange', onRoute)
     return () => {
       clearInterval(tick)
       localChanges.removeEventListener('change', onChange)
       document.removeEventListener('visibilitychange', onVisible)
+      window.removeEventListener('hashchange', onRoute)
     }
   }, [onPulled])
 }
@@ -340,4 +431,11 @@ export function useSyncState() {
     return () => bus.removeEventListener('state', on)
   }, [])
   return s
+}
+
+/** For tests: hand a token straight in, as if Google had just redirected back with it. */
+export async function _signedIn(token: string, expires = Date.now() + 3600_000) {
+  returned = { token, expires }
+  await takeReturned()
+  return syncNow()
 }
