@@ -3,8 +3,8 @@ import { Icon } from '../components/Icons'
 import { Bar, Cover } from '../components/SetViews'
 import { type Library as Lib } from '../lib/library'
 import { isMock, isShadowable, partLabel, partName, unitIsSet, unitTitle } from '../lib/meta'
-import { href } from '../lib/router'
-import { allSets, stats, type SetStats } from '../lib/sets'
+import { go, href } from '../lib/router'
+import { allSets, bookPlan, nextFilter, scopeOf, setTitle, stats, type SetStats } from '../lib/sets'
 import { sectionName, shelfOf, shelves, type Shelf } from '../lib/shelf'
 import type { Book } from '../lib/types'
 
@@ -73,6 +73,8 @@ function BookPage({ lib, shelf, open }: { lib: Lib; shelf: Shelf; open: string }
   const book = shelf.books.find(b => b.id === cur) ?? shelf.books[0]
   const st = stats(lib, lib.items.filter(i => shelf.books.some(b => b.id === i.book)))
   const mine = stats(lib, lib.items.filter(i => i.book === book.id))
+  const plan = bookPlan(lib, book)
+  const nextKey = plan.next?.set.key
   return (
     <>
       <header className="book-head" style={{ background: shelf.color }}>
@@ -107,7 +109,27 @@ function BookPage({ lib, shelf, open }: { lib: Lib; shelf: Shelf; open: string }
         </div>
       )}
 
-      {unitIsSet(book) ? <UnitList lib={lib} book={book} /> : <TestList lib={lib} book={book} />}
+      {plan.next ? (
+        <div className="next-up" style={{ borderColor: shelf.color }}>
+          <div className="row" style={{ gap: 10, flexWrap: 'nowrap' }}>
+            <span className="grow">
+              <span className="eyebrow" style={{ color: shelf.color }}>次はここ</span>
+              <b>{setTitle(plan.next.set)}</b>
+              <span className="meta num">
+                {plan.unit} {plan.done}/{plan.total} 完了 ・ {plan.next.st.seen === 0 ? `${plan.next.st.total}問` : `${plan.next.st.seen}/${plan.next.st.total}問 解答済み`}
+              </span>
+            </span>
+          </div>
+          <button className="btn block" style={{ background: shelf.color, borderColor: shelf.color, color: '#fff', marginTop: 10 }}
+                  onClick={() => go('/practice', { ...scopeOf(plan.next!.set), filter: nextFilter(plan.next!.st) })}>
+            <Icon name="play" size={15} />{plan.next.st.seen === 0 ? 'はじめる' : '続ける'}
+          </button>
+        </div>
+      ) : (
+        <div className="next-up done"><b><Icon name="check" size={16} />{plan.unit} {plan.total}/{plan.total} 一周しました</b><span className="meta">間違えた問題は復習で戻ってきます</span></div>
+      )}
+
+      {unitIsSet(book) ? <UnitList lib={lib} book={book} nextKey={nextKey} /> : <TestList lib={lib} book={book} nextKey={nextKey} />}
 
       {lib.items.some(i => i.book === book.id && isShadowable(i)) && (
         <div className="quiet-links" style={{ marginTop: 14 }}>
@@ -119,7 +141,7 @@ function BookPage({ lib, shelf, open }: { lib: Lib; shelf: Shelf; open: string }
 }
 
 /** Units that are sets in themselves (Unit 1 店員と客の会話), grouped by part. */
-function UnitList({ lib, book }: { lib: Lib; book: Book }) {
+function UnitList({ lib, book, nextKey }: { lib: Lib; book: Book; nextKey?: string }) {
   const sets = allSets(lib).filter(s => s.book.id === book.id)
   const parts = [...new Set(sets.map(s => s.part))]
   return <>
@@ -130,13 +152,13 @@ function UnitList({ lib, book }: { lib: Lib; book: Book }) {
           {sets.filter(s => s.part === p).map(s => {
             const sst = stats(lib, s.items)
             return (
-              <a key={s.key} className="lrow" href={href('/start', { book: book.id, test: s.test, part: s.part })}>
+              <a key={s.key} className={`lrow ${s.key === nextKey ? 'is-next' : ''}`} href={href('/start', { book: book.id, test: s.test, part: s.part })}>
                 <span className="grow">
                   <b>{unitTitle(book, s.test)}</b>
                   <span className="meta">{s.items.length}セット ・ {sst.total}問</span>
                   {sst.seen > 0 && <Bar st={sst} thin />}
                 </span>
-                {status(sst)}
+                {s.key === nextKey ? <span className="pill upnext">次はここ</span> : status(sst)}
                 <Icon name="chevR" size={16} className="faint" />
               </a>
             )
@@ -148,7 +170,7 @@ function UnitList({ lib, book }: { lib: Lib; book: Book }) {
 }
 
 /** A mock book: each TEST with its parts underneath. */
-function TestList({ lib, book }: { lib: Lib; book: Book }) {
+function TestList({ lib, book, nextKey }: { lib: Lib; book: Book; nextKey?: string }) {
   const sets = allSets(lib).filter(s => s.book.id === book.id)
   const tests = [...new Set(sets.map(s => s.test))]
   return <>
@@ -166,13 +188,13 @@ function TestList({ lib, book }: { lib: Lib; book: Book }) {
               const sst = stats(lib, s.items)
               const pl = partLabel(book, s.part), pn = partName(book, s.part)
               return (
-                <a key={s.key} className="lrow" href={href('/start', { book: book.id, test: t, part: s.part })}>
+                <a key={s.key} className={`lrow ${s.key === nextKey ? 'is-next' : ''}`} href={href('/start', { book: book.id, test: t, part: s.part })}>
                   <span className="grow">
                     <b>{pl || unitTitle(book, t)}{pn && pn !== pl && <span className="pn">{pn}</span>}</b>
                     <span className="meta">{s.items.length}セット ・ {sst.total}問</span>
                     {sst.seen > 0 && <Bar st={sst} thin />}
                   </span>
-                  {status(sst)}
+                  {s.key === nextKey ? <span className="pill upnext">次はここ</span> : status(sst)}
                   <Icon name="chevR" size={16} className="faint" />
                 </a>
               )

@@ -4,7 +4,7 @@
 import type { Library, Scope } from './library'
 import { isNew, isDue, everWrong, endOfToday } from './srs'
 import { qkey, type Book, type Item } from './types'
-import { isShadowable, partLabel, partName, shortTitle, unitIsSet, unitTitle } from './meta'
+import { isShadowable, partLabel, partName, shortTitle, unitIsSet, unitLabel, unitTitle } from './meta'
 import type { Filter } from '../screens/Practice'
 
 export interface StudySet {
@@ -110,4 +110,23 @@ export function bookProgress(lib: Library, book: Book, now = Date.now()): BookPr
   const shadow = sh.length ? [0, 0, 0, 0] : []
   for (const i of sh) shadow[Math.min(3, Math.max(0, lib.notes.get(i.id)?.shadow ?? 0))]++
   return { learn: stats(lib, items), review, shadow }
+}
+
+export interface BookPlan {
+  /** TESTs or Units with every question answered at least once */
+  done: number
+  total: number
+  /** 'TEST' or 'Unit' as the book counts them */
+  unit: string
+  /** where to carry on: a set half done, else the first not started; none once all are done */
+  next?: { set: StudySet; st: SetStats }
+}
+
+/** How far through a book you are, counted in its own TESTs or Units, and what comes next. */
+export function bookPlan(lib: Library, book: Book): BookPlan {
+  const sets = allSets(lib).filter(s => s.book.id === book.id).map(set => ({ set, st: stats(lib, set.items) }))
+  const units = [...new Set(sets.map(s => s.set.test))]
+  const done = units.filter(t => sets.filter(s => s.set.test === t).every(s => s.st.seen === s.st.total)).length
+  const next = sets.find(s => s.st.seen > 0 && s.st.seen < s.st.total) ?? sets.find(s => s.st.seen === 0)
+  return { done, total: units.length, unit: unitLabel(book), next }
 }

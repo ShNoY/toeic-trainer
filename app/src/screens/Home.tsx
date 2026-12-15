@@ -2,11 +2,11 @@ import { Icon } from '../components/Icons'
 import { Bar, Spine } from '../components/SetViews'
 import { type Library } from '../lib/library'
 import { go, href } from '../lib/router'
-import { allSets, nextFilter, recentSets, scopeOf, setTitle, stats, type SetStats, type StudySet } from '../lib/sets'
+import { allSets, bookPlan, nextFilter, recentSets, scopeOf, setTitle, stats, type SetStats, type StudySet } from '../lib/sets'
 import { bookName, coverColor, shelves } from '../lib/shelf'
+import { isMock } from '../lib/meta'
 import { endOfToday } from '../lib/srs'
 import { fmtDuration, useStreak } from '../lib/studyTime'
-import { ShelfCover } from './Library'
 
 const WEEK = ['日', '月', '火', '水', '木', '金', '土']
 
@@ -15,8 +15,9 @@ const CONTINUE: Record<string, string> = { due: '復習する', new: '続ける'
 interface Next { eyebrow: string; title: string; sub: string; button: string; go: () => void; color?: string }
 
 /**
- * Home answers one question, "what now?": a single card for the next thing
- * to do, one line to carry on where you left off, and the shelf.
+ * Home answers "what now?" and "how far am I?": a single card for the next
+ * thing to do, and per book how many TESTs or Units are done and which set
+ * comes next.
  */
 export function Home({ lib }: { lib: Library }) {
   const { study, streak } = useStreak(lib)
@@ -72,7 +73,6 @@ export function Home({ lib }: { lib: Library }) {
   // the line under the card: the set you were last in, unless the card already is it
   const cont = dueQ > 0 ? going : undefined
 
-  const shelf = shelves(lib)
   return (
     <>
       {head}
@@ -96,12 +96,37 @@ export function Home({ lib }: { lib: Library }) {
         </a>
       )}
 
-      <div className="group-head"><h2>本棚</h2><a href="#/library">すべて見る</a></div>
-      <div className="shelf strip">
-        {shelf.slice(0, 3).map(s => <ShelfCover key={s.id} lib={lib} shelf={s} small />)}
-        {shelf.length > 3
-          ? <a href="#/library"><span className="cover add">ほか{shelf.length - 3}冊</span></a>
-          : <a href="#/import"><span className="cover add"><Icon name="plus" size={18} />追加</span></a>}
+      <div className="group-head"><h2>進み具合</h2><a href="#/library">本棚</a></div>
+      <div className="card list">
+        {shelves(lib).map(sh => {
+          const st = stats(lib, lib.items.filter(i => sh.books.some(b => b.id === i.book)))
+          return (
+            <div key={sh.id} className="prog">
+              <a className="prog-head" href={href('/library', { book: sh.id })}>
+                <Spine color={sh.color} size={0.8} />
+                <span className="grow">
+                  <b>{sh.title}</b>
+                  <span className="meta num">{st.seen === 0 ? `${st.total}問 ・ 未着手` : `${st.seen}/${st.total}問 解答済み`}{st.due ? ` ・ 復習 ${st.due}セット` : ''}</span>
+                </span>
+                <Icon name="chevR" size={16} className="faint" />
+              </a>
+              {sh.books.map(b => {
+                const p = bookPlan(lib, b)
+                return (
+                  <div key={b.id} className="prog-line">
+                    <span className="what">
+                      <span className="num">{p.unit} {p.done}/{p.total}{isMock(b) ? '回' : ''}</span>
+                      <span className="dots-row">{Array.from({ length: p.total }, (_, k) => <i key={k} className={k < p.done ? 'on' : ''} style={k < p.done ? { background: sh.color } : undefined} />)}</span>
+                    </span>
+                    {p.next
+                      ? <a className="go" href={href('/start', { ...scopeOf(p.next.set) })} style={{ color: sh.color }}>次は {setTitle(p.next.set)}<Icon name="chevR" size={13} /></a>
+                      : <span className="go done"><Icon name="check" size={13} />一周済み</span>}
+                  </div>
+                )
+              })}
+            </div>
+          )
+        })}
       </div>
     </>
   )
