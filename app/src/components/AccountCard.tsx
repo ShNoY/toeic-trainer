@@ -1,5 +1,5 @@
 import { useState } from 'react'
-import { GOOGLE_CLIENT_ID, signIn, signOut, useCloudState } from '../lib/cloud'
+import { GOOGLE_CLIENT_ID, signIn, signOut, syncNow, useCloudState } from '../lib/cloud'
 import { Icon } from './Icons'
 
 /** Sign in with Google so the books and history live in the user's Drive, and show the account. */
@@ -28,15 +28,17 @@ export function AccountCard() {
     )
   }
 
-  const { account, login, uploading, error } = s
+  const { account, login, uploading, error, syncing, syncedAt } = s
+  const status = login ? 'ログインが切れています' : syncing ? 'ドライブと同期中…' : error ? '同期できませんでした' : 'ドライブと同期済み'
+  const when = syncedAt ? new Date(syncedAt).toLocaleTimeString('ja-JP', { hour: '2-digit', minute: '2-digit' }) : ''
   return (
     <div className="card">
       <h2>Google アカウント</h2>
       <div className="row" style={{ gap: 12 }}>
         <span className={`tile ${login || error ? 'o' : 'g'}`}><Icon name={login || error ? 'x' : 'check'} size={20} /></span>
         <div className="grow">
-          <b>{login ? 'ログインが切れています' : 'Google ドライブに保存中'}</b>
-          <div className="sub">{account.email}</div>
+          <b>{status}</b>
+          <div className="sub">{account.email}{when && !login ? `・最終同期 ${when}` : ''}</div>
         </div>
       </div>
       {login && (
@@ -52,6 +54,11 @@ export function AccountCard() {
       )}
       {!login && error && <p className="sub" style={{ color: 'var(--ng)', marginBottom: 0 }}>{error}</p>}
       <div className="row" style={{ marginTop: 10 }}>
+        {!login && (
+          <button className="btn small" disabled={syncing} onClick={syncNow}>
+            <Icon name="repeat" size={14} />今すぐ同期
+          </button>
+        )}
         <button className="btn small ghost" onClick={() => { if (confirm('この端末で Google からログアウトしますか？（ドライブのデータはそのまま残ります）')) void signOut() }}>
           ログアウト
         </button>

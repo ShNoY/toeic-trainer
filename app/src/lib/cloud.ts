@@ -60,6 +60,10 @@ export type CloudState =
       /** a pack imported here still going up to Drive */
       uploading?: { done: number; total: number }
       error?: string
+      /** talking to Drive right now */
+      syncing?: boolean
+      /** when Drive last answered without an error (this session) */
+      syncedAt?: number
     }
 
 const bus = new EventTarget()
@@ -265,18 +269,24 @@ async function pool<T>(xs: T[], n: number, f: (x: T) => Promise<void>) {
   }))
 }
 
+let busy = 0
+
 /** Run `job` with a token; a token Drive refuses starts a renewal. Errors go to the screen, not up. */
 async function withToken<T>(job: (t: string) => Promise<T>): Promise<T | undefined> {
   const t = await token()
   if (!t) return undefined
+  busy++
+  patch({ syncing: true })
   try {
     const r = await job(t)
-    if (state.kind === 'on' && state.error) patch({ error: undefined })
+    patch({ error: undefined, syncedAt: Date.now() })
     return r
   } catch (e) {
     if (e instanceof SignedOut) await signedOut()
     else patch({ error: e instanceof Error ? e.message : String(e) })
     return undefined
+  } finally {
+    if (--busy === 0) patch({ syncing: false })
   }
 }
 
@@ -520,6 +530,7 @@ export function useCloud(onPulled: () => void) {
     // a sign-in that ran out while a question was on screen: renew it once the user moves off
     const onRoute = () => { if (state.kind === 'on' && state.login && !studying()) look() }
     const onOnline = () => { if (state.kind === 'on') { look(); void pushProgress() } }
+    const onSync = () => { if (state.kind === 'on') { look(); void pushProgress(); void uploadPending() } }
     const tick = setInterval(() => {
       if (document.visibilityState === 'visible' && state.kind === 'on' && Date.now() - last >= 120000) look()
     }, 30000)
@@ -527,7 +538,9 @@ export function useCloud(onPulled: () => void) {
     document.addEventListener('visibilitychange', onVisible)
     window.addEventListener('hashchange', onRoute)
     window.addEventListener('online', onOnline)
+    bus.addEventListener('sync', onSync)
     return () => {
+      bus.removeEventListener('sync', onSync)
       clearInterval(tick)
       localChanges.removeEventListener('change', onChange)
       document.removeEventListener('visibilitychange', onVisible)
@@ -536,6 +549,9 @@ export function useCloud(onPulled: () => void) {
     }
   }, [onPulled])
 }
+
+/** Look at Drive and write this device's history now (the 今すぐ同期 button). */
+export const syncNow = () => { bus.dispatchEvent(new Event('sync')) }
 
 export function useCloudState() {
   const [s, setS] = useState(state)
