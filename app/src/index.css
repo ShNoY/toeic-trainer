@@ -245,6 +245,18 @@ details.sec[open] summary { margin-bottom: 8px; }
 .prep { height: 4px; background: rgb(217 119 6 / 0.15); border-radius: 2px; overflow: hidden; margin-top: 6px; }
 .prep i { display: block; height: 100%; background: var(--warn); transition: width 1s linear; }
 
+/* answer clock: counts down, then counts the overrun without stopping anything */
+.limit-box { display: flex; align-items: center; gap: 10px; padding: 8px 12px; border-radius: 14px; margin: 0 0 12px;
+             background: var(--raised); border: 1px solid var(--line); }
+.limit-box > .num { font-size: 17px; font-weight: 800; min-width: 52px; font-variant-numeric: tabular-nums; }
+.limit-box .limit { flex: 1; height: 4px; background: var(--line); border-radius: 2px; overflow: hidden; }
+.limit-box .limit i { display: block; height: 100%; background: var(--accent); transition: width .25s linear; }
+.limit-box.low > .num { color: var(--warn); }
+.limit-box.low .limit i { background: var(--warn); }
+.limit-box.over { background: var(--ng-bg); border-color: transparent; }
+.limit-box.over > .num, .limit-box.over .sub { color: var(--ng); }
+.limit-note { margin: 0 0 12px; }
+
 /* ---------- player ---------- */
 .player { display: flex; align-items: center; gap: 12px; padding: 10px 12px 10px 10px; margin: 0 0 16px;
           background: var(--raised); border: 1px solid var(--line); border-radius: 18px; }

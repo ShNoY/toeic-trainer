@@ -1,5 +1,5 @@
 import { db, markChanged } from './db'
-import { qkey, type Item, type Label, type Mode, type QState } from './types'
+import { qkey, type Item, type Label, type Mode, type QState, type Timing } from './types'
 
 const DAY = 86_400_000
 /** Days until the next review after 1, 2, 3 consecutive correct answers. */
@@ -45,13 +45,13 @@ export function nextState(prev: QState | undefined, itemId: string, qno: number,
 }
 
 export async function recordAnswer(item: Item, qno: number, choice: Label | null,
-                                   mode: Mode, sessionId: string, now = Date.now()) {
+                                   mode: Mode, sessionId: string, now = Date.now(), timing: Timing = {}) {
   const q = item.questions.find(x => x.no === qno)
   if (!q) throw new Error(`${item.id} has no question ${qno}`)
   const correct = choice === q.answer
   const d = await db()
   const tx = d.transaction(['attempts', 'qstate'], 'readwrite')
-  await tx.objectStore('attempts').add({ itemId: item.id, qno, choice, correct, mode, at: now, sessionId })
+  await tx.objectStore('attempts').add({ itemId: item.id, qno, choice, correct, mode, at: now, sessionId, ...timing })
   const qs = tx.objectStore('qstate')
   await qs.put(nextState(await qs.get(qkey(item.id, qno)), item.id, qno, correct, now))
   await tx.done

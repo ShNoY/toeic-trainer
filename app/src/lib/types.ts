@@ -96,6 +96,12 @@ export interface Attempt {
   mode: Mode
   at: number
   sessionId: string
+  /** seconds from the set's answer clock starting to this answer (listening: from the audio's end; 0 = during it) */
+  secs?: number
+  /** the set's time limit in seconds */
+  limit?: number
+  /** answered within the limit */
+  inTime?: boolean
 }
 
 /** Per-question learning state. Key is `${itemId}#${qno}`. */
@@ -132,7 +138,9 @@ export interface SessionRecord {
   total: number
   correct: number
   byPart: Record<number, { total: number; correct: number }>
-  answers: { itemId: string; qno: number; choice: Label | null; correct: boolean }[]
+  answers: ({ itemId: string; qno: number; choice: Label | null; correct: boolean } & Timing)[]
 }
+
+export interface Timing { secs?: number; limit?: number; inTime?: boolean }
 
 export const qkey = (itemId: string, qno: number) => `${itemId}#${qno}`

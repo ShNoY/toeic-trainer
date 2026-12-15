@@ -7,9 +7,10 @@ import { QuestionBlock } from '../components/QuestionBlock'
 import { prefetch } from '../lib/cloud'
 import { putSession } from '../lib/db'
 import { bookOf, inScope, scopeLabel, type Library, type Scope } from '../lib/library'
-import { isTalk, partLabel } from '../lib/meta'
+import { partLabel } from '../lib/meta'
 import { href, num } from '../lib/router'
 import { everWrong, isDue, isNew, recordAnswer } from '../lib/srs'
+import { prepSeconds, timeLimit, timeStats } from '../lib/timeLimit'
 import type { Item, Label, SessionRecord } from '../lib/types'
 
 export type Filter = 'new' | 'all' | 'wrong' | 'flag' | 'due'
@@ -64,15 +65,23 @@ export function Practice({ lib, params, reload }: Props) {
   const [picks, setPicks] = useState<Record<number, Label>>({})
   const [revealed, setRevealed] = useState(false)
   const [phase, setPhase] = useState<'prep' | 'go'>('go')
+  // when the answer clock started (ms). Running out only marks the set as over
+  // time; answering carries on as normal.
+  const [clock, setClock] = useState<number | null>(null)
+  // when each question was last picked (ms); a ref so the clock's callback sees it
+  const pickedAt = useRef<Record<number, number>>({})
   const [log, setLog] = useState<SessionRecord['answers']>([])
   const [done, setDone] = useState(false)
   const top = useRef<HTMLDivElement>(null)
 
   const item = queue[idx]
-  const hasPrep = Boolean(item && isTalk(item) && (item.prep ?? 0) > 0)
+  const prep = item ? prepSeconds(item) : 0
+  const hasPrep = prep > 0
+  const tl = item ? timeLimit(item, bookOf(lib, item)) : null
 
   useEffect(() => {
-    setPicks({}); setRevealed(false)
+    setPicks({}); setRevealed(false); pickedAt.current = {}
+    setClock(tl?.from === 'shown' ? Date.now() : null)
     setPhase(hasPrep ? 'prep' : 'go')
     top.current?.scrollIntoView({ block: 'start' })
   }, [idx, hasPrep])
@@ -80,11 +89,16 @@ export function Practice({ lib, params, reload }: Props) {
   const reveal = async (p = picks) => {
     if (!item || revealed) return
     setRevealed(true)
+    const now = Date.now()
     const rows: SessionRecord['answers'] = []
     for (const q of item.questions) {
       const choice = p[q.no] ?? null
-      const correct = await recordAnswer(item, q.no, choice, mode, sessionId)
-      rows.push({ itemId: item.id, qno: q.no, choice, correct })
+      // seconds on the set's clock; an answer given before it started (during the audio) is 0
+      const at = choice ? pickedAt.current[q.no] ?? now : now
+      const secs = clock == null || at < clock ? 0 : Math.round((at - clock) / 100) / 10
+      const timing = tl ? { secs, limit: tl.seconds, inTime: choice != null && secs <= tl.seconds } : {}
+      const correct = await recordAnswer(item, q.no, choice, mode, sessionId, now, timing)
+      rows.push({ itemId: item.id, qno: q.no, choice, correct, ...timing })
     }
     setLog(l => [...l, ...rows])
   }
@@ -92,6 +106,7 @@ export function Practice({ lib, params, reload }: Props) {
   const pick = (qno: number, l: Label) => {
     if (revealed) return
     const p = { ...picks, [qno]: l }
+    pickedAt.current[qno] = Date.now()
     setPicks(p)
     // a single question checks itself; a set waits for 答え合わせ
     if (item.questions.length === 1) void reveal(p)
@@ -158,9 +173,16 @@ export function Practice({ lib, params, reload }: Props) {
         {item.images.map(im => <div key={im} style={{ marginBottom: 10 }}><Img name={im} photo={item.section === 'listening'} /></div>)}
         {item.section === 'listening' && item.audio[0] && (
           phase === 'prep'
-            ? <Prep seconds={item.prep ?? 0} onDone={() => setPhase('go')} />
-            : <AudioPlayer key={item.id} name={item.audio[0]} autoPlay />
+            ? <Prep seconds={prep} onDone={() => setPhase('go')} />
+            : <AudioPlayer key={item.id} name={item.audio[0]} autoPlay
+                           onEnded={() => setClock(c => c ?? Date.now())} />
         )}
+        {!revealed && tl && (
+          clock != null
+            ? <Countdown key={`${item.id}-${clock}`} start={clock} seconds={tl.seconds} />
+            : <div className="sub limit-note">制限時間 {tl.seconds}秒（音声が終わってから）</div>
+        )}
+        {revealed && <TimeResult rows={log.filter(a => a.itemId === item.id)} />}
         {item.questions.map(q => (
           <QuestionBlock key={q.no} item={item} q={q} choice={picks[q.no]} reveal={revealed}
                          onPick={l => pick(q.no, l)} />
@@ -188,7 +210,7 @@ export function Practice({ lib, params, reload }: Props) {
   )
 }
 
-/** Part 3/4 先読み: the printed questions are on screen while this runs down. */
+/** 先読み: the photo or the printed questions are on screen while this runs down. */
 function Prep({ seconds, onDone }: { seconds: number; onDone: () => void }) {
   const [left, setLeft] = useState(seconds)
   useEffect(() => {
@@ -204,6 +226,41 @@ function Prep({ seconds, onDone }: { seconds: number; onDone: () => void }) {
         <div className="prep"><i style={{ width: `${(left / seconds) * 100}%` }} /></div>
       </div>
       <button className="btn small" onClick={onDone}><Icon name="play" size={13} />再生</button>
+    </div>
+  )
+}
+
+const clockText = (s: number) => (s >= 60 ? `${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}` : `${s}秒`)
+
+/** The answer clock. It counts from a fixed start, so a hidden tab or a slow
+ * render cannot stretch it, and past the limit it keeps counting the overrun. */
+function Countdown({ start, seconds }: { start: number; seconds: number }) {
+  const [now, setNow] = useState(Date.now)
+  useEffect(() => {
+    const t = setInterval(() => setNow(Date.now()), 250)
+    return () => clearInterval(t)
+  }, [])
+  const used = (now - start) / 1000
+  const left = seconds - used
+  const over = left < 0
+  return (
+    <div className={`limit-box ${over ? 'over' : left <= Math.min(10, seconds / 4) ? 'low' : ''}`}>
+      <span className="num">{over ? `+${clockText(Math.floor(-left))}` : clockText(Math.ceil(left))}</span>
+      <div className="limit"><i style={{ width: `${Math.max(0, left / seconds) * 100}%` }} /></div>
+      <span className="sub">{over ? '時間オーバー' : `制限 ${clockText(seconds)}`}</span>
+    </div>
+  )
+}
+
+/** how long the set took against its limit, once answered */
+function TimeResult({ rows }: { rows: SessionRecord['answers'] }) {
+  const timed = rows.filter(r => r.limit != null)
+  if (!timed.length) return null
+  const secs = Math.max(...timed.map(r => r.secs ?? 0))
+  const ok = secs <= timed[0].limit!
+  return (
+    <div className={`chip ${ok ? 'ok' : 'ng'}`} style={{ marginBottom: 10 }}>
+      <span className="num">{secs.toFixed(1)}秒</span>・{ok ? '時間内' : '時間オーバー'}（制限 {clockText(timed[0].limit!)}）
     </div>
   )
 }
@@ -224,6 +281,7 @@ export function Summary({ lib, log, label }: { lib: Library; log: SessionRecord[
   const wrongItems = [...new Set(log.filter(a => !a.correct).map(a => a.itemId))]
     .map(id => lib.byId.get(id)).filter(Boolean) as Item[]
   const parts = [...new Set(log.map(a => lib.byId.get(a.itemId)?.part ?? 0))].sort()
+  const time = timeStats(log)
   return (
     <>
       <Top title="結果" />
@@ -234,6 +292,12 @@ export function Summary({ lib, log, label }: { lib: Library; log: SessionRecord[
                 label={<span style={{ fontSize: 18 }}>{log.length ? Math.round((ok / log.length) * 100) : 0}%</span>} />
           <div><div className="big num">{ok}<small> / {log.length}</small></div><div className="sub">正解</div></div>
         </div>
+        {time.sets > 0 && (
+          <div className="stat">
+            <div><span className="sub">時間内</span><b className="num">{time.inTime}/{time.sets}</b></div>
+            <div><span className="sub">平均</span><b className="num">{time.avgSecs.toFixed(1)}秒</b></div>
+          </div>
+        )}
         <div className="stat">
           {parts.map(p => {
             const r = log.filter(a => lib.byId.get(a.itemId)?.part === p)

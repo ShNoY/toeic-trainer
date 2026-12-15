@@ -10,6 +10,7 @@ import { Tile } from '../components/SetViews'
 import type { Book } from '../lib/types'
 import { href } from '../lib/router'
 import { dayKey, fmtDuration, useStreak } from '../lib/studyTime'
+import { timeStats } from '../lib/timeLimit'
 import { qkey, type SessionRecord } from '../lib/types'
 
 const MODE: Record<string, string> = { practice: '練習', review: '復習', nonstop: '本番' }
@@ -131,7 +132,7 @@ export function Records({ lib, reload }: { lib: Library; reload: () => Promise<v
           <div key={s.id} className="list-row">
             <span className={`chip ${s.mode === 'review' ? 'ng' : s.mode === 'nonstop' ? 'accent' : ''}`}>{MODE[s.mode]}</span>
             <span className="grow" style={{ fontSize: 13, lineHeight: 1.4 }}>{s.label.replace(/^TOEIC/, '')}
-              <div className="faint" style={{ fontSize: 11 }}>{new Date(s.endedAt).toLocaleDateString()}</div></span>
+              <div className="faint" style={{ fontSize: 11 }}>{new Date(s.endedAt).toLocaleDateString()}<TimeLine s={s} /></div></span>
             <b className="num">{s.correct}<span className="sub">/{s.total}</span></b>
           </div>
         ))}
@@ -232,4 +233,11 @@ function WeekBars({ byDay }: { byDay: Record<string, number> }) {
       ))}
     </div>
   )
+}
+
+/** '・時間内 4/5・平均 18.2秒' for sessions that recorded answer times */
+function TimeLine({ s }: { s: SessionRecord }) {
+  const t = timeStats(s.answers)
+  if (!t.sets) return null
+  return <span className="num">・時間内 {t.inTime}/{t.sets}・平均 {t.avgSecs.toFixed(1)}秒</span>
 }
