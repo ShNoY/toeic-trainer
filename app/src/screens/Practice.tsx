@@ -1,6 +1,8 @@
 import { useEffect, useRef, useState } from 'react'
 import { AudioPlayer } from '../components/AudioPlayer'
 import { Icon, Ring } from '../components/Icons'
+import { Crumbs, type Crumb } from '../components/SetViews'
+import { coverColor, crumbsFor } from '../lib/shelf'
 import { Img } from '../components/Img'
 import { ItemExtras } from '../components/ItemExtras'
 import { QuestionBlock } from '../components/QuestionBlock'
@@ -163,7 +165,8 @@ export function Practice({ lib, params, reload }: Props) {
   return (
     <>
       <div ref={top} />
-      <Top title={`${item.title}`} right={<span className="chip num">{idx + 1} / {queue.length}</span>}
+      <Top title={`${item.title}`} color={coverColor(lib, item.book)}
+           crumbs={crumbsFor(lib, { book: item.book, test: item.test, part: item.part }).slice(1, 2)} right={<span className="chip num">{idx + 1} / {queue.length}</span>}
            progress={(idx + (revealed ? 1 : 0)) / queue.length} />
       <div className="card">
         <div className="row" style={{ marginBottom: 12 }}>
@@ -265,11 +268,16 @@ function TimeResult({ rows }: { rows: SessionRecord['answers'] }) {
   )
 }
 
-export function Top({ title, right, progress }: { title: string; right?: React.ReactNode; progress?: number }) {
+export function Top({ title, right, progress, crumbs, color }: {
+  title: string; right?: React.ReactNode; progress?: number; crumbs?: Crumb[]; color?: string
+}) {
   return (
     <div className="top">
+      {color && <span className="bookmark" style={{ background: color }} />}
       <button className="back" aria-label="戻る" onClick={() => history.back()}><Icon name="chevL" size={18} /></button>
-      <h1>{title}</h1>
+      {crumbs?.length
+        ? <div className="titles"><Crumbs items={crumbs} color={color} /><h1>{title}</h1></div>
+        : <h1>{title}</h1>}
       {right}
       {progress != null && <div className="progress-top"><i style={{ width: `${progress * 100}%` }} /></div>}
     </div>

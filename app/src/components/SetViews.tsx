@@ -78,3 +78,43 @@ export function Carousel({ children }: { children: React.ReactNode[] }) {
     </>
   )
 }
+
+/** A book's cover: its shelf colour, a spine line, title and how far along. */
+export function Cover({ color, title, kind, foot, pct, small }: {
+  color: string; title: string; kind?: string; foot?: string; pct?: number; small?: boolean
+}) {
+  return (
+    <span className={`cover ${small ? 'small' : ''}`} style={{ background: color }}>
+      <span>
+        {kind && <span className="kind">{kind}</span>}
+        <b>{title}</b>
+      </span>
+      <span>
+        {foot && <span className="foot num">{foot}</span>}
+        {pct != null && <span className="cbar"><i style={{ width: `${Math.round(pct * 100)}%` }} /></span>}
+      </span>
+    </span>
+  )
+}
+
+/** A thumbnail cover beside a title, so a row says which book it is from. */
+export const Spine = ({ color, size = 1 }: { color: string; size?: number }) =>
+  <span className="spine" style={{ background: color, width: 24 * size, height: 34 * size }} />
+
+export interface Crumb { label: string; href?: string }
+
+/** where you are: 本棚 › 音声速解 › TEST 2 › Part 3 */
+export function Crumbs({ items, color }: { items: Crumb[]; color?: string }) {
+  return (
+    <nav className="crumbs" aria-label="現在地">
+      {items.map((c, i) => (
+        <span key={i}>
+          {i > 0 && <Icon name="chevR" size={11} className="faint" />}
+          {c.href && i < items.length - 1
+            ? <a href={c.href} style={i === 1 && color ? { color } : undefined}>{c.label}</a>
+            : <b>{c.label}</b>}
+        </span>
+      ))}
+    </nav>
+  )
+}

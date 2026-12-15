@@ -12,6 +12,8 @@ import { href, num } from '../lib/router'
 import { recordAnswer } from '../lib/srs'
 import type { Book, Item, Label, SessionRecord } from '../lib/types'
 import { Top } from './Practice'
+import { coverColor, crumbsFor } from '../lib/shelf'
+import type { Crumb } from '../components/SetViews'
 
 interface Props { lib: Library; params: URLSearchParams; reload: () => Promise<void> }
 
@@ -112,9 +114,10 @@ export function Nonstop({ lib, params, reload }: Props) {
     )
   }
 
+  const mark = { color: coverColor(lib, book.id), crumbs: crumbsFor(lib, { book: book.id }).slice(1, 2) }
   return book.section === 'listening'
-    ? <ListeningRun book={book} items={items} picks={picks} pick={pick} onFinish={finish} title={label} />
-    : <ReadingRun book={book} items={items} picks={picks} pick={pick} onFinish={finish} title={label} />
+    ? <ListeningRun book={book} items={items} picks={picks} pick={pick} onFinish={finish} title={label} mark={mark} />
+    : <ReadingRun book={book} items={items} picks={picks} pick={pick} onFinish={finish} title={label} mark={mark} />
 }
 
 function useWakeLock(on: boolean) {
@@ -137,9 +140,11 @@ interface RunProps {
   /** index of the last item presented */
   onFinish: (reached?: number) => void
   title: string
+  /** the book's colour and name for the top bar */
+  mark: { color: string; crumbs: Crumb[] }
 }
 
-function ListeningRun({ book, items, picks, pick, onFinish, title }: RunProps) {
+function ListeningRun({ book, items, picks, pick, onFinish, title, mark }: RunProps) {
   const audio = useRef<HTMLAudioElement>(null)
   const [idx, setIdx] = useState(0)
   const [banner, setBanner] = useState<string | null>(null)
@@ -181,7 +186,7 @@ function ListeningRun({ book, items, picks, pick, onFinish, title }: RunProps) {
 
   return (
     <>
-      <Top title={title} right={<span className="chip num">{idx + 1} / {items.length}</span>} progress={idx / items.length} />
+      <Top title={title} color={mark.color} crumbs={mark.crumbs} right={<span className="chip num">{idx + 1} / {items.length}</span>} progress={idx / items.length} />
       <audio ref={audio} preload="auto" onEnded={advance}
              onTimeUpdate={e => setT(e.currentTarget.currentTime)}
              onPlay={() => setPaused(false)} onPause={e => { if (!e.currentTarget.ended) setPaused(true) }} />
@@ -225,7 +230,7 @@ function ListeningRun({ book, items, picks, pick, onFinish, title }: RunProps) {
   )
 }
 
-function ReadingRun({ book, items, picks, pick, onFinish, title }: RunProps) {
+function ReadingRun({ book, items, picks, pick, onFinish, title, mark }: RunProps) {
   const LIMIT = readingMinutes(book) * 60
   const [idx, setIdx] = useState(0)
   const [left, setLeft] = useState(LIMIT)
@@ -245,7 +250,7 @@ function ReadingRun({ book, items, picks, pick, onFinish, title }: RunProps) {
   return (
     <>
       <div ref={top} />
-      <Top title={title} right={<span className={`chip num ${left < 300 ? 'ng' : 'accent'}`}><Icon name="clock" size={13} />{fmt(left)}</span>}
+      <Top title={title} color={mark.color} crumbs={mark.crumbs} right={<span className={`chip num ${left < 300 ? 'ng' : 'accent'}`}><Icon name="clock" size={13} />{fmt(left)}</span>}
            progress={answered / total} />
       <div className="card">
         <div className="row" style={{ marginBottom: 6 }}><b>{it.title}</b><span className="sub right">{answered}/{total} 解答済み</span></div>

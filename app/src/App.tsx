@@ -16,7 +16,7 @@ import { Start } from './screens/Start'
 
 const TABS: { path: string; icon: IconName; name: string }[] = [
   { path: '/', icon: 'home', name: 'ホーム' },
-  { path: '/library', icon: 'book', name: 'ライブラリ' },
+  { path: '/library', icon: 'book', name: '本棚' },
   { path: '/records', icon: 'chart', name: '記録' },
 ]
 

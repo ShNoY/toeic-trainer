@@ -10,6 +10,7 @@ import { useMediaUrl } from '../lib/media'
 import { href, num } from '../lib/router'
 import type { Item } from '../lib/types'
 import { Top } from './Practice'
+import { coverColor, crumbsFor } from '../lib/shelf'
 
 interface Props { lib: Library; params: URLSearchParams; reload: () => Promise<void> }
 
@@ -163,7 +164,7 @@ function ShadowItem({ item, lib, reload }: { item: Item; lib: Library; reload: (
   const dim = mode === 'shadow' && !showScript
   return (
     <>
-      <Top title={`シャドーイング ${item.title}`} />
+      <Top title={`シャドーイング ${item.title}`} color={coverColor(lib, item.book)} crumbs={crumbsFor(lib, { book: item.book }).slice(1, 2)} />
       <audio ref={a} src={url} preload="auto" />
       <div className="card">
         <div style={{ marginBottom: 10 }}>

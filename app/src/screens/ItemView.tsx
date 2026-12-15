@@ -7,6 +7,7 @@ import { type Library } from '../lib/library'
 import { href } from '../lib/router'
 import { qkey } from '../lib/types'
 import { Top } from './Practice'
+import { coverColor, crumbsFor } from '../lib/shelf'
 
 /** One item fully revealed, for going back over a mistake. */
 export function ItemView({ lib, params, reload }: { lib: Library; params: URLSearchParams; reload: () => Promise<void> }) {
@@ -15,7 +16,7 @@ export function ItemView({ lib, params, reload }: { lib: Library; params: URLSea
   if (!item) return <><Top title="問題" /><div className="empty">見つかりません。</div></>
   return (
     <>
-      <Top title={item.title} />
+      <Top title={item.title} color={coverColor(lib, item.book)} crumbs={crumbsFor(lib, { book: item.book, test: item.test, part: item.part })} />
       <div className="card">
         <div className="row" style={{ marginBottom: 8 }}>
           {item.questions.map(q => {
